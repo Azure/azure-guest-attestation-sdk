@@ -18,9 +18,9 @@ and [web TLS module](../tools/azure-guest-attest-web/src/tls_crypto.rs).
 be combined with either backend.** Cargo features are additive: disable default
 features on every SDK/TPM dependency and forward the same backend throughout the
 application. The workspace tools all expose `symcrypt`.
-The existing `native` option retains its RustCrypto SHA-2 and OS session-entropy
-implementation in the TPM crate; it is not given SymCrypt's strict package
-isolation contract by this change.
+The `native` option uses RustCrypto SHA-2 for TPM operations and guest
+`RuntimeData` binding, and OS entropy for TPM sessions. The `symcrypt` option
+uses SymCrypt for both the SHA-256 and SHA-384 `RuntimeData` digests.
 
 ## Selecting an offline verification backend
 

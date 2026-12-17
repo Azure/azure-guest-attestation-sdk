@@ -13,7 +13,7 @@
 //! ## Sub-modules
 //!
 //! - [`provider`] — `AttestationProvider` trait, `MaaProvider`, `LoopbackProvider`
-//! - [`imds`] — `ImdsClient` for platform endorsements (VCEK chain, TD Quote)
+//! - [`imds`] — `ImdsClient` for VM metadata and platform endorsements
 //!
 //! Most callers should use [`crate::client::AttestationClient`] which composes
 //! these primitives into a clean layered API.
@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::io;
 use std::time::Instant;
 
+use crate::client::RuntimeDataHashAlgorithm;
 use crate::tpm::device::Tpm;
 
 // ---------------------------------------------------------------------------
@@ -334,7 +335,9 @@ pub struct TpmInfo {
     pub enc_key_certify_info_sig: Vec<u8>,
 }
 
-/// Full guest attestation request payload sent to the attestation provider.
+pub(crate) const GUEST_ATTESTATION_PROTOCOL_VERSION: &str = "2.0";
+
+/// Legacy guest attestation request payload sent to the attestation provider.
 #[derive(Debug, Clone, Serialize)]
 pub struct GuestAttestationParameters {
     /// Protocol version string.
@@ -373,6 +376,91 @@ impl GuestAttestationParameters {
     /// Serialize the parameters to a JSON string.
     pub fn to_json_string(&self) -> io::Result<String> {
         serde_json::to_string(self)
+            .map_err(|e| io::Error::other(format!("attestation params serialization: {e}")))
+    }
+}
+
+/// Prepare the quote input and the wire value from one serialization.
+#[derive(Debug)]
+pub(crate) struct RuntimeData {
+    pub(crate) os: OsInfo,
+    pub(crate) digest: Vec<u8>,
+    encoded: String,
+}
+
+impl RuntimeData {
+    pub(crate) fn new(
+        os: OsInfo,
+        client_payload: &str,
+        hash_algorithm: RuntimeDataHashAlgorithm,
+        fetch_arm_id: impl FnOnce() -> io::Result<String>,
+    ) -> io::Result<Self> {
+        let mut fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(client_payload).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("RuntimeData client payload must be a JSON object: {error}"),
+                )
+            })?;
+        for key in ["OsInfo", "ArmID"] {
+            if fields.contains_key(key) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("RuntimeData.{key} is reserved and cannot be overridden"),
+                ));
+            }
+        }
+        fields.insert(
+            "OsInfo".into(),
+            serde_json::json!({
+                "Type": os.os_type,
+                "Distro": os.distro,
+                "VersionMajor": os.version_major,
+                "VersionMinor": os.version_minor,
+                "Build": os.build,
+            }),
+        );
+        match fetch_arm_id() {
+            Ok(id) => {
+                fields.insert("ArmID".into(), serde_json::Value::String(id));
+            }
+            Err(error) => {
+                tracing::warn!(target: "guest_attest", %error,
+                    "Could not fetch the VM resource ID from IMDS; omitting RuntimeData.ArmID");
+            }
+        }
+        let bytes = serde_json::to_vec(&fields)?;
+        Ok(Self {
+            os,
+            digest: crate::crypto::runtime_data_digest(&bytes, hash_algorithm),
+            encoded: base64_url_encode(&bytes),
+        })
+    }
+
+    pub(crate) fn build_request(
+        &self,
+        tpm_info: &TpmInfo,
+        isolation_info: IsolationInfo,
+    ) -> io::Result<String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Request<'a> {
+            attestation_protocol_version: &'static str,
+            runtime_data: &'a str,
+            #[serde(serialize_with = "as_b64")]
+            tcg_logs: Vec<u8>,
+            tpm_info: &'a TpmInfo,
+            isolation_info: IsolationInfo,
+        }
+
+        let request = Request {
+            attestation_protocol_version: GUEST_ATTESTATION_PROTOCOL_VERSION,
+            runtime_data: &self.encoded,
+            tcg_logs: collect_tcg_logs(&self.os),
+            tpm_info,
+            isolation_info,
+        };
+        serde_json::to_string(&request)
             .map_err(|e| io::Error::other(format!("attestation params serialization: {e}")))
     }
 }
@@ -1031,6 +1119,82 @@ mod tests {
         assert!(json.contains("\"PcrSignature\":"));
         assert!(json.contains("\"PcrSet\":[0,1,7]"));
         assert!(json.contains("\"EncKeyPub\":"));
+    }
+
+    #[test]
+    fn runtime_data_binds_typed_client_fields_and_detected_metadata() {
+        use sha2::{Digest, Sha384};
+
+        let os = OsInfo {
+            os_type: "Linux".into(),
+            distro: "Ubuntu".into(),
+            version_major: 22,
+            version_minor: 4,
+            build: "123".into(),
+            pcr_list: vec![0],
+        };
+        let data = RuntimeData::new(
+            os,
+            r#"{"nonce":"challenge","count":42,"nested":{"values":[true,null]}}"#,
+            RuntimeDataHashAlgorithm::default(),
+            || Ok("vm-resource-id".into()),
+        )
+        .unwrap();
+        let bytes = base64_url_decode(&data.encoded).unwrap();
+        assert_eq!(data.digest, Sha384::digest(&bytes).to_vec());
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!({
+                "OsInfo": {
+                    "Type": "Linux", "Distro": "Ubuntu", "VersionMajor": 22,
+                    "VersionMinor": 4, "Build": "123"
+                },
+                "ArmID": "vm-resource-id",
+                "nonce": "challenge", "count": 42, "nested": {"values": [true, null]}
+            })
+        );
+    }
+
+    #[test]
+    fn runtime_data_omits_unavailable_arm_id_without_dropping_the_binding() {
+        use sha2::{Digest, Sha256};
+
+        let data = RuntimeData::new(
+            OsInfo::detect().unwrap(),
+            "{}",
+            RuntimeDataHashAlgorithm::Sha256,
+            || Err(io::Error::other("IMDS unavailable")),
+        )
+        .unwrap();
+        let bytes = base64_url_decode(&data.encoded).unwrap();
+        let fields: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(fields.get("ArmID").is_none());
+        assert!(fields["OsInfo"].is_object());
+        assert_eq!(data.digest, Sha256::digest(&bytes).to_vec());
+    }
+
+    #[test]
+    fn runtime_data_rejects_invalid_client_payload_before_imds() {
+        for (payload, reason) in [
+            ("", "JSON object"),
+            ("not json", "JSON object"),
+            ("[]", "JSON object"),
+            ("null", "JSON object"),
+            (r#""text""#, "JSON object"),
+            (r#"{"OsInfo":{}}"#, "OsInfo"),
+            (r#"{"ArmID":"caller-id"}"#, "ArmID"),
+            (r#"{"ArmID":null}"#, "ArmID"),
+        ] {
+            let error = RuntimeData::new(
+                OsInfo::detect().unwrap(),
+                payload,
+                RuntimeDataHashAlgorithm::default(),
+                || panic!("invalid client payload must not query IMDS"),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(error.to_string().contains(reason), "{payload}: {error}");
+        }
     }
 
     // GuestAttestationParameters

@@ -29,6 +29,7 @@ hex.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 aes-gcm = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 x509-parser = { version = "0.16", optional = true }
 symcrypt = { workspace = true, optional = true }
 rustls-symcrypt = { workspace = true, optional = true }
@@ -50,11 +51,11 @@ openssl = { version = "0.10", optional = true }
 [features]
 # Portable pure-Rust crypto + rustls TLS (default; published to crates.io).
 default = ["rustcrypto"]
-rustcrypto = ["dep:aes-gcm", "reqwest/rustls-tls", "azure-tpm/rustcrypto"]
+rustcrypto = ["dep:aes-gcm", "dep:sha2", "reqwest/rustls-tls", "azure-tpm/rustcrypto"]
 # Platform crypto + native-tls: OpenSSL (Linux) / SChannel + CNG (Windows).
-# Used by the shipped CLI so the binary carries no RustCrypto/ring crates.
+# As in azure-tpm, SHA-2 uses sha2 unless SymCrypt is selected.
 # Build with `--no-default-features --features native`.
-native = ["dep:openssl", "reqwest/native-tls", "azure-tpm/native"]
+native = ["dep:openssl", "dep:sha2", "reqwest/native-tls", "azure-tpm/native"]
 symcrypt = ["dep:symcrypt", "dep:rustls-symcrypt", "dep:rustls", "dep:webpki", "dep:webpki-roots", "dep:der", "reqwest/rustls-tls-manual-roots-no-provider", "azure-tpm/symcrypt"]
 # Local (offline) DCAP-style attestation verification (ECDSA + X.509 chain
 # validation). Select `native` or `symcrypt` explicitly.

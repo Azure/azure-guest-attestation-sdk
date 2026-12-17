@@ -64,6 +64,13 @@ these steps, each of which can also be called independently:
 5. submit_to_provider()        → token (with retry + backoff)
 ```
 
+`attest_guest_with_format()` can instead bind `RuntimeData` to the TPM quote.
+The SDK serializes client fields, `OsInfo`, and the optional IMDS `ArmID` once
+before collecting device evidence. Step 3 signs a digest of those bytes in
+the quote's `extraData`; step 4 sends the same bytes as base64url `RuntimeData`.
+This requires the one-shot API because an existing quote cannot be rebound
+when assembling a report.
+
 `attest_platform()` (TEE-only, no TPM evidence) follows a similar pattern:
 
 ```

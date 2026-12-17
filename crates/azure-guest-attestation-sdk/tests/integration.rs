@@ -111,51 +111,125 @@ fn device_evidence_full_pipeline() {
     assert_eq!(evidence.pcrs, vec![0, 1, 2]);
 }
 
-/// `attest_guest` with `Loopback` provider exercises the full pipeline:
-/// CVM evidence (fails → TrustedLaunch fallback) → device evidence →
-/// build report → Loopback provider → returns a token.
+/// Exercise both wire formats with a real quote and a loopback submission.
 #[test]
-fn attest_guest_loopback_trusted_launch() {
-    let client = match make_client() {
-        Some(c) => c,
-        None => return,
+fn vtpm_guest_request_formats_bind_only_runtime_data() {
+    use azure_guest_attestation_sdk::guest_attest::ImdsClient;
+    use azure_guest_attestation_sdk::tpm::types::{
+        parse_quote_attestation, TpmtSignature, ALG_SHA256,
     };
+    use azure_guest_attestation_sdk::tpm::Tpm;
+    use azure_guest_attestation_sdk::{GuestAttestationFormat, RuntimeDataHashAlgorithm};
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use injectorpp::interface::injector::*;
+    use sha2::{Digest, Sha256, Sha384};
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+
+    fn fake_ak_cert(_tpm: &Tpm) -> io::Result<Vec<u8>> {
+        Ok(b"fixture-ak-cert".to_vec())
+    }
+
+    fn fake_arm_id(_self: &ImdsClient) -> io::Result<String> {
+        LOOKUPS.fetch_add(1, Ordering::Relaxed);
+        Ok("vm-resource-id".into())
+    }
+
+    let mut injector = InjectorPP::new();
+    unsafe {
+        injector
+            .when_called_unchecked(injectorpp::func_unchecked!(attestation::get_ak_cert))
+            .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_ak_cert));
+        injector
+            .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_arm_id))
+            .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_arm_id));
+    }
+    let client = make_client().expect("reference TPM");
     let opts = AttestOptions {
         pcr_selection: Some(vec![0, 1]),
-        client_payload: Some("integration-test-payload".to_string()),
-        user_data: None,
+        client_payload: Some(r#"{"nonce":"challenge"}"#.into()),
+        ..Default::default()
     };
-
-    let result = match client.attest_guest(Provider::Loopback, Some(&opts)) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("Skipping attest_guest_loopback_trusted_launch: {e}");
-            return;
+    for algorithm in [
+        None,
+        Some(RuntimeDataHashAlgorithm::Sha384),
+        Some(RuntimeDataHashAlgorithm::Sha256),
+    ] {
+        let result = match algorithm {
+            None => client.attest_guest(Provider::Loopback, Some(&opts)),
+            Some(hash_algorithm) => client.attest_guest_with_format(
+                Provider::Loopback,
+                Some(&opts),
+                GuestAttestationFormat::RuntimeData { hash_algorithm },
+            ),
         }
-    };
-
-    // Loopback provider returns the request as the token
-    assert!(
-        result.token.is_some(),
-        "Loopback provider should return a token"
-    );
-    // The JSON request should be valid JSON
-    let json: serde_json::Value =
-        serde_json::from_str(&result.request_json).expect("request_json should be valid JSON");
-    assert_eq!(
-        json["AttestationProtocolVersion"], "2.0",
-        "Protocol version should be 2.0"
-    );
-    // Client payload should be present
-    assert!(
-        result.request_json.contains("integration-test-payload"),
-        "Client payload should be in request JSON"
-    );
-    // PCRs should match requested selection
-    assert_eq!(result.pcrs, vec![0, 1]);
-    // Encoded request should be non-empty base64url
-    assert!(!result.encoded_request.is_empty());
+        .unwrap();
+        let token = URL_SAFE_NO_PAD.decode(result.token.unwrap()).unwrap();
+        let echo: serde_json::Value = serde_json::from_slice(&token).unwrap();
+        assert_eq!(echo["request"], result.encoded_request);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(&result.request_json),
+            result.encoded_request
+        );
+        let request: serde_json::Value = serde_json::from_str(&result.request_json).unwrap();
+        assert_eq!(request["AttestationProtocolVersion"], "2.0");
+        assert_eq!(request["IsolationInfo"]["Type"], "TrustedLaunch");
+        assert_eq!(request["TpmInfo"]["PcrSet"], serde_json::json!([0, 1]));
+        let quote = STANDARD
+            .decode(request["TpmInfo"]["PcrQuote"].as_str().unwrap())
+            .unwrap();
+        let parsed = parse_quote_attestation(&quote).unwrap();
+        if let Some(algorithm) = algorithm {
+            let bytes = URL_SAFE_NO_PAD
+                .decode(request["RuntimeData"].as_str().unwrap())
+                .unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(data["nonce"], "challenge");
+            assert_eq!(data["ArmID"], "vm-resource-id");
+            assert!(data["OsInfo"].is_object());
+            for key in [
+                "OSType",
+                "OSDistro",
+                "OSVersionMajor",
+                "OSVersionMinor",
+                "OSBuild",
+                "ClientPayload",
+            ] {
+                assert!(request.get(key).is_none(), "unexpected {key}");
+            }
+            let expected = match algorithm {
+                RuntimeDataHashAlgorithm::Sha256 => Sha256::digest(&bytes).to_vec(),
+                RuntimeDataHashAlgorithm::Sha384 => Sha384::digest(&bytes).to_vec(),
+            };
+            assert_eq!(parsed.extra_data, expected);
+        } else {
+            assert_eq!(LOOKUPS.load(Ordering::Relaxed), 0);
+            assert!(request.get("RuntimeData").is_none());
+            assert!(request["OSType"].is_string());
+            assert_eq!(
+                request["ClientPayload"]["nonce"],
+                STANDARD.encode("challenge")
+            );
+            assert!(parsed.extra_data.is_empty());
+        }
+        let signature = TpmtSignature::Rsassa {
+            hash_alg: ALG_SHA256,
+            sig: STANDARD
+                .decode(request["TpmInfo"]["PcrSignature"].as_str().unwrap())
+                .unwrap(),
+        };
+        client
+            .tpm()
+            .verify_signature(
+                attestation::AK_PERSISTENT_HANDLE,
+                &Sha256::digest(&quote),
+                &signature,
+            )
+            .unwrap();
+    }
 }
 
 /// `attest_guest` with `user_data` on a machine that has no CVM report must

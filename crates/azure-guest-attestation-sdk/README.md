@@ -49,6 +49,40 @@ let result = client.attest_guest(
 println!("Token: {}", result.token.unwrap_or_default());
 ```
 
+### Choosing a guest request format
+
+Pass a JSON object in `AttestOptions::client_payload` for either format.
+`attest_guest` and `GuestAttestationFormat::Legacy` keep the existing wire
+format: each value is base64-encoded in `ClientPayload` and is not covered by
+the TPM quote. To bind client data to the quote, select `RuntimeData`:
+
+```rust
+use azure_guest_attestation_sdk::{
+    AttestOptions, AttestationClient, GuestAttestationFormat, Provider, RuntimeDataHashAlgorithm,
+};
+
+let client = AttestationClient::new()?;
+let options = AttestOptions {
+    client_payload: Some(r#"{"nonce":"challenge","attempt":1}"#.into()),
+    ..Default::default()
+};
+let format = GuestAttestationFormat::RuntimeData {
+    hash_algorithm: RuntimeDataHashAlgorithm::default(), // SHA-384, or select Sha256
+};
+let result = client.attest_guest_with_format(Provider::Loopback, Some(&options), format)?;
+```
+
+The experimental `RuntimeData` format replaces the top-level OS fields and
+`ClientPayload` with one unpadded base64url string. Its JSON object preserves
+client field types and includes detected `OsInfo` and the VM's `ArmID` from
+IMDS. If IMDS is unavailable, the SDK warns and omits `ArmID`. Neither field
+can be supplied by the caller. A malformed or non-object payload is an error.
+
+Use a provider that supports this format. It must verify the TPM quote and
+compare its signed `extraData` with SHA-384 or SHA-256 of the **exact decoded
+bytes**, without reserializing the JSON. This does not change the TEE report
+or its runtime claims. For TEE-bound data, use `AttestOptions::user_data`.
+
 ### Decomposed Evidence Collection
 
 For finer control, collect evidence and build the report in stages:
