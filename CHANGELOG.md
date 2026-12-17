@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in `RuntimeData` guest requests via `AttestationClient::attest_guest_with_format`
+  or `guest-attest --request-format runtime-data`. The TPM quote binds client
+  fields, detected `OsInfo`, and the VM's `ArmID` when available from IMDS.
+  SHA-384 is the default digest; SHA-256 is also supported. Existing callers
+  and CLI invocations keep the legacy format.
+
 - Optional `symcrypt` backend for SDK/TPM primitives, explicit rustls TLS,
   pinned-root offline verification, and the workspace tools. Native library
   setup, deployment boundaries, and backend selection are documented in
@@ -71,8 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so the platform includes it as `user-data` in the runtime claims — and
   because `report_data` is a hash over those claims, it is covered by the
   hardware signature.
-  - Note this is **not** the same as `guest-attest --client-payload`, which is
-    transport-level metadata in the request JSON and is not bound to the report.
+  - `guest-attest --client-payload` is transport metadata in the legacy format
+    and bound to the TPM quote in `runtime-data` mode, never to the TEE report.
   - New `AttestOptions::user_data` and `PlatformAttestOptions::user_data`.
 
 ### Changed

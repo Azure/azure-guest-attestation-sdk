@@ -350,8 +350,8 @@ Commands:
    * For TDX: fetches a TD quote via IMDS.
    * Output defaults to hex; `--base64` switches to standard base64.
 
-* `azure-guest-attest guest-attest [--provider loopback|maa] [--endpoint <MAA_URL>] [--user-data <DATA>] [--verify-user-data] [--decode] [--show-request]`
-   * Collects TPM + TEE evidence, builds a GuestAttestationParameters JSON payload, base64url encodes it and submits to the selected provider.
+* `azure-guest-attest guest-attest [--provider loopback|maa] [--endpoint <MAA_URL>] [--client-payload <JSON>] [--request-format legacy|runtime-data] [--runtime-data-hash sha256|sha384] [--user-data <DATA>] [--verify-user-data] [--decode] [--show-request]`
+   * Collects TPM + TEE evidence, builds a guest request, base64url encodes it and submits it to the selected provider.
    * Providers:
       * `loopback` (default): Returns an echo token embedding the request (testing only).
       * `maa`: Calls Microsoft Azure Attestation endpoint (default endpoint currently set to shared WEU sample: `https://sharedweu.weu.attest.azure.net/attest/AzureGuest?api-version=2020-10-01`).
@@ -359,8 +359,18 @@ Commands:
      `cvm-report`) is staged into the user-data NV index, so the platform carries it as
      `user-data` in the runtime claims. Since `report_data` is a hash over those claims,
      the value is covered by the hardware signature.
-      * This differs from `--client-payload`, which is transport-level metadata in the
-        request JSON and is **not** bound to the TEE report. Use `--user-data` for a nonce.
+   * `--client-payload <JSON>` supplies a JSON object (default `{}`). It is **not**
+     bound to the TEE report. `--request-format` controls how it is sent:
+      * `legacy` (default) keeps the top-level OS fields and base64-encodes each
+        `ClientPayload` value. The TPM quote does not cover these fields.
+      * `runtime-data` (experimental) preserves JSON types and binds client fields
+        and detected `OsInfo` to the TPM quote. The SDK also looks up `ArmID` via
+        IMDS, even for loopback, and warns and omits it if unavailable. Neither
+        `OsInfo` nor `ArmID` may be supplied by the caller in this mode.
+   * `--runtime-data-hash sha256|sha384` selects the digest for `--request-format
+     runtime-data` only (default SHA-384). Use a provider that supports this
+     format and verifies the signed digest of the decoded `RuntimeData` bytes.
+     See the [SDK example](crates/azure-guest-attestation-sdk/README.md#choosing-a-guest-request-format).
    * `--verify-user-data` requires explicit `--user-data` and checks its parsed bytes against the returned JWT's hex-encoded runtime `user-data` claim under `x-ms-isolation-tee.x-ms-runtime` or `x-ms-runtime`.
      Exact bytes or the full 64-byte zero-padded value are accepted; missing, malformed, conflicting, or mismatched claims cause exit code 2.
      The check runs without `--decode`; with `--json`, the result includes `user_data_verified`, sets `passed` to false on failure, and includes an `error`.
@@ -379,6 +389,15 @@ azure-guest-attest isolation-evidence --base64
 
 # Guest attestation loopback with decoded echo token
 azure-guest-attest guest-attest --provider loopback --show-request --decode
+
+# Compare the same client data in both formats using loopback.
+# Scope JSON quote escaping to this block for Windows PowerShell 5.1 and PowerShell 7.
+& {
+    $PSNativeCommandArgumentPassing = 'Legacy'
+    $payload = '{"nonce":"challenge"}'.Replace('"', '\"')
+    azure-guest-attest guest-attest --client-payload $payload --show-request
+    azure-guest-attest guest-attest --client-payload $payload --request-format runtime-data --show-request
+}
 
 # Guest attestation against MAA shared WEU endpoint
 azure-guest-attest guest-attest --provider maa --decode
