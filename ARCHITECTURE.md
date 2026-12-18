@@ -44,32 +44,29 @@ The SDK is organized as a Cargo workspace with five members:
 | Level | Entry point | Description |
 |-------|------------|-------------|
 | **High** | `AttestationClient::attest_guest` | One-shot: collect evidence → build report → submit → token |
-| **Mid** | `get_cvm_evidence`, `get_device_evidence`, `get_endorsement`, `create_attestation_report` | Collect and assemble artifacts separately |
+| **Mid** | `get_cvm_evidence`, `get_endorsement`, `create_attestation_report` | Collect CVM evidence and build a guest request without submission |
 | **Low** | `tpm`, `tee_report`, `report`, `endorsement`, `cose` | Direct TPM commands, TEE report parsing, THIM client, COSE parser |
 | **Parse** | `parse` module | Stateless parsing of reports, quotes, and tokens |
 
 ### Attestation Flow (decomposed)
 
-`AttestationClient::attest_guest()` is the highest-level API. Internally it follows
-these steps, each of which can also be called independently:
+`AttestationClient::attest_guest()` follows these steps:
 
 ```
-1. Resolve PCR selection    → explicit (AttestOptions::pcr_selection) or OS default
+1. Validate client fields      → JSON object, no OsInfo or ArmID overrides
 2. get_cvm_evidence()          → CvmEvidence (TEE report, runtime claims)
                                   Falls back to TrustedLaunch when CVM
                                   report NV index is absent.
-3. get_device_evidence(opts)   → DeviceEvidence (TpmInfo + ephemeral key handle)
-                                  DeviceEvidenceOptions selects device type + PCRs
-4. create_attestation_report() → AttestationReport (JSON request body)
+3. Serialize RuntimeData       → client fields, detected OsInfo, optional IMDS ArmID
+4. Collect TPM evidence        → quote the digest and build the JSON request body
 5. submit_to_provider()        → token (with retry + backoff)
 ```
 
-`attest_guest_with_format()` can instead bind `RuntimeData` to the TPM quote.
-The SDK serializes client fields, `OsInfo`, and the optional IMDS `ArmID` once
-before collecting device evidence. Step 3 signs a digest of those bytes in
-the quote's `extraData`; step 4 sends the same bytes as base64url `RuntimeData`.
-This requires the one-shot API because an existing quote cannot be rebound
-when assembling a report.
+Both `attest_guest()` and `create_attestation_report()` use the same report
+builder. It hashes the serialized bytes once with SHA-384 (default) or SHA-256
+and supplies the digest as `TPM2_Quote.qualifyingData`. The signed `extraData`
+therefore covers the same bytes sent as unpadded base64url `RuntimeData`.
+The TEE's `IsolationInfo.Evidence.RunTimeData` is a separate set of claims.
 
 `attest_platform()` (TEE-only, no TPM evidence) follows a similar pattern:
 
@@ -127,22 +124,25 @@ let client = AttestationClient::new()?;
 let result = client.attest_guest(Provider::maa("https://..."), None)?;
 ```
 
-For more control, each step can be called independently:
+To collect CVM evidence separately and submit the resulting request yourself:
 
 ```rust
 let client = AttestationClient::new()?;
 let cvm_evidence = client.get_cvm_evidence(None)?;
-let device_evidence = client.get_device_evidence(Some(&DeviceEvidenceOptions {
-    device_type: DeviceType::Tpm,
+let options = AttestOptions {
     pcr_selection: Some(vec![0, 1, 2, 7]),
-}))?;
-let report = client.create_attestation_report(&device_evidence, Some(&cvm_evidence), None, None)?;
-// submit report.json to your own provider, or use submit_to_provider()
+    ..Default::default()
+};
+let report = client.create_attestation_report(Some(&cvm_evidence), None, Some(&options))?;
+// Base64url-encode report.json before calling submit_to_provider().
 ```
 
 ### DeviceEvidence bundles TPM artifacts
 
-`DeviceEvidence` wraps the serializable `TpmInfo` (AK cert, PCR quote, ephemeral key, etc.) together with the ephemeral key handle and PCR indices. This ensures the handle — needed later for `decrypt_token()` — is never lost when collecting evidence separately from attestation.
+`get_device_evidence()` returns standalone `DeviceEvidence` with `TpmInfo` and
+the PCR indices. Its quote has empty qualifying data, so it cannot be reused
+for guest report creation. `decrypt_token()` recreates the ephemeral key from
+the PCR selection rather than retaining a TPM handle.
 
 ### Provider is an enum, not a trait
 

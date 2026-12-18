@@ -561,7 +561,7 @@ curl -s http://localhost:8080/api/event-log | jq .data.replayed_pcrs_sha256</pre
                         <td>client_payload</td>
                         <td><span class="type-badge">string</span></td>
                         <td class="optional">—</td>
-                        <td>Optional JSON string of key-value pairs</td>
+                        <td>JSON object supplied as a string. Fields are bound to the TPM quote in <code>RuntimeData</code>. <code>OsInfo</code> and <code>ArmID</code> are reserved.</td>
                     </tr>
                     <tr>
                         <td>pcr_indices</td>

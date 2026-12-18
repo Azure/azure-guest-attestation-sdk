@@ -111,30 +111,27 @@ fn device_evidence_full_pipeline() {
     assert_eq!(evidence.pcrs, vec![0, 1, 2]);
 }
 
-/// Exercise both wire formats with a real quote and a loopback submission.
+/// Both one-shot and separately constructed guest requests must bind RuntimeData.
 #[test]
-fn vtpm_guest_request_formats_bind_only_runtime_data() {
+fn vtpm_guest_reports_always_bind_runtime_data() {
     use azure_guest_attestation_sdk::guest_attest::ImdsClient;
+    use azure_guest_attestation_sdk::report::CvmReportType;
     use azure_guest_attestation_sdk::tpm::types::{
         parse_quote_attestation, TpmtSignature, ALG_SHA256,
     };
     use azure_guest_attestation_sdk::tpm::Tpm;
-    use azure_guest_attestation_sdk::{GuestAttestationFormat, RuntimeDataHashAlgorithm};
+    use azure_guest_attestation_sdk::{CvmEvidence, RuntimeDataHashAlgorithm};
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use base64::Engine;
     use injectorpp::interface::injector::*;
     use sha2::{Digest, Sha256, Sha384};
     use std::io;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 
     fn fake_ak_cert(_tpm: &Tpm) -> io::Result<Vec<u8>> {
         Ok(b"fixture-ak-cert".to_vec())
     }
 
     fn fake_arm_id(_self: &ImdsClient) -> io::Result<String> {
-        LOOKUPS.fetch_add(1, Ordering::Relaxed);
         Ok("vm-resource-id".into())
     }
 
@@ -148,73 +145,74 @@ fn vtpm_guest_request_formats_bind_only_runtime_data() {
             .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_arm_id));
     }
     let client = make_client().expect("reference TPM");
+    let default = client.attest_guest(Provider::Loopback, None).unwrap();
+    let token = URL_SAFE_NO_PAD.decode(default.token.unwrap()).unwrap();
+    let echo: serde_json::Value = serde_json::from_slice(&token).unwrap();
+    assert_eq!(echo["request"], default.encoded_request);
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(&default.request_json),
+        default.encoded_request
+    );
+
     let opts = AttestOptions {
         pcr_selection: Some(vec![0, 1]),
         client_payload: Some(r#"{"nonce":"challenge"}"#.into()),
         ..Default::default()
     };
-    for algorithm in [
-        None,
-        Some(RuntimeDataHashAlgorithm::Sha384),
-        Some(RuntimeDataHashAlgorithm::Sha256),
-    ] {
-        let result = match algorithm {
-            None => client.attest_guest(Provider::Loopback, Some(&opts)),
-            Some(hash_algorithm) => client.attest_guest_with_format(
-                Provider::Loopback,
-                Some(&opts),
-                GuestAttestationFormat::RuntimeData { hash_algorithm },
-            ),
-        }
+    let client = client.with_runtime_data_hash(RuntimeDataHashAlgorithm::Sha256);
+    let guest = client
+        .attest_guest(Provider::Loopback, Some(&opts))
         .unwrap();
-        let token = URL_SAFE_NO_PAD.decode(result.token.unwrap()).unwrap();
-        let echo: serde_json::Value = serde_json::from_slice(&token).unwrap();
-        assert_eq!(echo["request"], result.encoded_request);
-        assert_eq!(
-            URL_SAFE_NO_PAD.encode(&result.request_json),
-            result.encoded_request
-        );
-        let request: serde_json::Value = serde_json::from_str(&result.request_json).unwrap();
+    let cvm = CvmEvidence {
+        report_type: CvmReportType::TdxVmReport,
+        tee_report: vec![],
+        runtime_claims: None,
+        runtime_data: b"platform claims".to_vec(),
+        platform_quote: vec![1, 2, 3],
+    };
+    let report = client
+        .create_attestation_report(Some(&cvm), None, Some(&opts))
+        .unwrap();
+    assert_eq!(report.pcrs, vec![0, 1]);
+    let tdx: serde_json::Value = serde_json::from_str(&report.json).unwrap();
+    assert_eq!(
+        tdx["IsolationInfo"]["Evidence"]["RunTimeData"],
+        STANDARD.encode(&cvm.runtime_data)
+    );
+
+    for (json, algorithm) in [
+        (default.request_json, RuntimeDataHashAlgorithm::Sha384),
+        (guest.request_json, RuntimeDataHashAlgorithm::Sha256),
+        (report.json, RuntimeDataHashAlgorithm::Sha256),
+    ] {
+        let request: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(request["AttestationProtocolVersion"], "2.0");
-        assert_eq!(request["IsolationInfo"]["Type"], "TrustedLaunch");
-        assert_eq!(request["TpmInfo"]["PcrSet"], serde_json::json!([0, 1]));
+        assert_eq!(request.as_object().unwrap().len(), 5);
+        assert!(request["TcgLogs"].is_string());
+        assert!(request["IsolationInfo"].is_object());
+        let bytes = URL_SAFE_NO_PAD
+            .decode(request["RuntimeData"].as_str().unwrap())
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(data["ArmID"], "vm-resource-id");
+        assert!(data["OsInfo"].is_object());
+        let expected = match algorithm {
+            RuntimeDataHashAlgorithm::Sha384 => {
+                assert_eq!(request["IsolationInfo"]["Type"], "TrustedLaunch");
+                assert!(data.get("nonce").is_none());
+                Sha384::digest(&bytes).to_vec()
+            }
+            RuntimeDataHashAlgorithm::Sha256 => {
+                assert_eq!(request["TpmInfo"]["PcrSet"], serde_json::json!([0, 1]));
+                assert_eq!(data["nonce"], "challenge");
+                Sha256::digest(&bytes).to_vec()
+            }
+        };
         let quote = STANDARD
             .decode(request["TpmInfo"]["PcrQuote"].as_str().unwrap())
             .unwrap();
         let parsed = parse_quote_attestation(&quote).unwrap();
-        if let Some(algorithm) = algorithm {
-            let bytes = URL_SAFE_NO_PAD
-                .decode(request["RuntimeData"].as_str().unwrap())
-                .unwrap();
-            let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(data["nonce"], "challenge");
-            assert_eq!(data["ArmID"], "vm-resource-id");
-            assert!(data["OsInfo"].is_object());
-            for key in [
-                "OSType",
-                "OSDistro",
-                "OSVersionMajor",
-                "OSVersionMinor",
-                "OSBuild",
-                "ClientPayload",
-            ] {
-                assert!(request.get(key).is_none(), "unexpected {key}");
-            }
-            let expected = match algorithm {
-                RuntimeDataHashAlgorithm::Sha256 => Sha256::digest(&bytes).to_vec(),
-                RuntimeDataHashAlgorithm::Sha384 => Sha384::digest(&bytes).to_vec(),
-            };
-            assert_eq!(parsed.extra_data, expected);
-        } else {
-            assert_eq!(LOOKUPS.load(Ordering::Relaxed), 0);
-            assert!(request.get("RuntimeData").is_none());
-            assert!(request["OSType"].is_string());
-            assert_eq!(
-                request["ClientPayload"]["nonce"],
-                STANDARD.encode("challenge")
-            );
-            assert!(parsed.extra_data.is_empty());
-        }
+        assert_eq!(parsed.extra_data, expected);
         let signature = TpmtSignature::Rsassa {
             hash_alg: ALG_SHA256,
             sig: STANDARD

@@ -30,7 +30,7 @@ use azure_guest_attestation_sdk::tpm::commands::TpmCommandExt;
 use azure_guest_attestation_sdk::tpm::device::Tpm;
 use azure_guest_attestation_sdk::tpm::event_log::{self, SpecIdEvent};
 use azure_guest_attestation_sdk::tpm::types::PcrAlgorithm;
-use azure_guest_attestation_sdk::{GuestAttestationFormat, RuntimeDataHashAlgorithm};
+use azure_guest_attestation_sdk::RuntimeDataHashAlgorithm;
 use base64::Engine;
 
 type PcrBank = (PcrAlgorithm, Vec<(u32, Vec<u8>)>);
@@ -80,32 +80,6 @@ struct TeeReportArgs {
 enum SavedReportKind {
     Snp,
     Tdx,
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum GuestRequestFormat {
-    Legacy,
-    RuntimeData,
-}
-
-impl GuestRequestFormat {
-    fn resolve(
-        self,
-        hash: Option<RuntimeDataHashAlgorithm>,
-    ) -> anyhow::Result<GuestAttestationFormat> {
-        match self {
-            Self::Legacy => {
-                anyhow::ensure!(
-                    hash.is_none(),
-                    "--runtime-data-hash requires --request-format runtime-data"
-                );
-                Ok(GuestAttestationFormat::Legacy)
-            }
-            Self::RuntimeData => Ok(GuestAttestationFormat::RuntimeData {
-                hash_algorithm: hash.unwrap_or_default(),
-            }),
-        }
-    }
 }
 
 fn parse_runtime_data_hash(value: &str) -> Result<RuntimeDataHashAlgorithm, &'static str> {
@@ -243,16 +217,13 @@ enum Commands {
         /// Require returned runtime claims to match --user-data (does not verify JWT signatures)
         #[arg(long, requires = "user_data")]
         verify_user_data: bool,
-        /// JSON object of client fields. In runtime-data mode OsInfo and ArmID are reserved
+        /// JSON object of client fields bound to the TPM quote in RuntimeData.
+        /// OsInfo and ArmID are reserved
         #[arg(long, value_name = "JSON", default_value = "{}")]
         client_payload: String,
-        /// Legacy encodes each ClientPayload value. Experimental runtime-data binds
-        /// client fields and detected metadata to the TPM quote
-        #[arg(long, value_enum, default_value = "legacy")]
-        request_format: GuestRequestFormat,
-        /// Digest for --request-format runtime-data: sha256 or sha384 (default)
-        #[arg(long, value_name = "ALGORITHM", value_parser = parse_runtime_data_hash, requires = "request_format")]
-        runtime_data_hash: Option<RuntimeDataHashAlgorithm>,
+        /// Digest of RuntimeData JSON bytes before base64url encoding: sha256 or sha384
+        #[arg(long, value_name = "ALGORITHM", value_parser = parse_runtime_data_hash, default_value = "sha384")]
+        runtime_data_hash: RuntimeDataHashAlgorithm,
         /// Decode returned JWT (if it looks like one) and pretty print header/payload JSON
         #[arg(long)]
         decode: bool,
@@ -1151,14 +1122,12 @@ fn main() -> anyhow::Result<()> {
             user_data,
             verify_user_data,
             client_payload,
-            request_format,
             runtime_data_hash,
             decode,
             show_request,
             pcr_index,
             json,
         } => {
-            let format = request_format.resolve(runtime_data_hash)?;
             let ud = parse_user_data_variable(&user_data)?;
             let tpm = Tpm::open().map_err(|e| anyhow::anyhow!("Failed to open TPM: {e}"))?;
             // Build provider enum, capturing the resolved MAA endpoint (if any).
@@ -1204,7 +1173,8 @@ fn main() -> anyhow::Result<()> {
                 }
                 other => return Err(anyhow::anyhow!("Unknown provider: {other}")),
             };
-            let client = azure_guest_attestation_sdk::client::AttestationClient::from_tpm(tpm);
+            let client = azure_guest_attestation_sdk::client::AttestationClient::from_tpm(tpm)
+                .with_runtime_data_hash(runtime_data_hash);
             let pcr_selection = if pcr_index.is_empty() {
                 None
             } else {
@@ -1219,7 +1189,7 @@ fn main() -> anyhow::Result<()> {
                     Some(ud)
                 },
             };
-            let result = client.attest_guest_with_format(prov, Some(&opts), format)?;
+            let result = client.attest_guest(prov, Some(&opts))?;
 
             // Only decrypt and parse claims for output or user-data verification.
             // `attest_guest` may already return a decrypted JWT; if not, try an
@@ -2083,29 +2053,17 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn guest_client_payload_is_independent_of_request_format() {
-        use GuestAttestationFormat::{Legacy, RuntimeData};
-
+    fn guest_client_payload_uses_runtime_data_without_a_format_switch() {
         let payload = r#"{"nonce":"challenge"}"#;
         for (args, expected) in [
-            (&[][..], Legacy),
-            (&["--request-format", "legacy"][..], Legacy),
+            (&[][..], RuntimeDataHashAlgorithm::Sha384),
             (
-                &["--request-format", "runtime-data"][..],
-                RuntimeData {
-                    hash_algorithm: RuntimeDataHashAlgorithm::Sha384,
-                },
+                &["--runtime-data-hash", "sha256"][..],
+                RuntimeDataHashAlgorithm::Sha256,
             ),
             (
-                &[
-                    "--request-format",
-                    "runtime-data",
-                    "--runtime-data-hash",
-                    "sha256",
-                ][..],
-                RuntimeData {
-                    hash_algorithm: RuntimeDataHashAlgorithm::Sha256,
-                },
+                &["--runtime-data-hash", "sha384"][..],
+                RuntimeDataHashAlgorithm::Sha384,
             ),
         ] {
             let cli = Cli::try_parse_from(
@@ -2116,7 +2074,6 @@ mod tests {
             .unwrap();
             let Commands::GuestAttest {
                 client_payload,
-                request_format,
                 runtime_data_hash,
                 ..
             } = cli.command
@@ -2124,21 +2081,17 @@ mod tests {
                 panic!("expected guest-attest");
             };
             assert_eq!(client_payload, payload);
-            assert_eq!(request_format.resolve(runtime_data_hash).unwrap(), expected);
+            assert_eq!(runtime_data_hash, expected);
         }
     }
 
     #[test]
-    fn guest_runtime_data_hash_requires_runtime_data_format() {
+    fn guest_rejects_format_switch_and_unsupported_hashes() {
         for args in [
-            &["--request-format", "unknown"][..],
-            &["--runtime-data-hash", "sha256"][..],
-            &[
-                "--request-format",
-                "runtime-data",
-                "--runtime-data-hash",
-                "sha512",
-            ][..],
+            ["--request-format", "legacy"],
+            ["--request-format", "runtime-data"],
+            ["--runtime-data-hash", "sha512"],
+            ["--runtime-data-hash", "sha1"],
         ] {
             assert!(
                 Cli::try_parse_from(
@@ -2150,12 +2103,8 @@ mod tests {
                 "accepted {args:?}"
             );
         }
-        assert!(GuestRequestFormat::Legacy
-            .resolve(Some(RuntimeDataHashAlgorithm::Sha384))
-            .is_err());
         assert!(
-            Cli::try_parse_from(["tool", "tee-attest", "--request-format", "runtime-data"])
-                .is_err()
+            Cli::try_parse_from(["tool", "tee-attest", "--runtime-data-hash", "sha384"]).is_err()
         );
     }
 

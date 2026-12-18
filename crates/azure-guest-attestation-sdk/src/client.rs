@@ -31,7 +31,7 @@
 use crate::error::SdkError;
 use crate::guest_attest::{
     self, GuestAttestationParameters, IsolationEvidence, IsolationInfo, IsolationType, MaaProvider,
-    OsInfo, PcrEntry, TeeProof, TpmInfo,
+    OsInfo, PcrEntry, RuntimeData, TeeProof, TpmInfo,
 };
 use crate::report::{self, CvmAttestationReport, CvmReportType, RuntimeClaims};
 use crate::tpm::attestation;
@@ -70,20 +70,6 @@ impl Provider {
             endpoint: endpoint.into(),
         }
     }
-}
-
-/// Wire format for [`AttestationClient::attest_guest_with_format`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum GuestAttestationFormat {
-    /// Top-level OS metadata and `ClientPayload`, with empty TPM quote `extraData`.
-    #[default]
-    Legacy,
-    /// Bind detected OS metadata, the VM resource ID (when available), and
-    /// client fields to the TPM quote. Requires a provider that supports `RuntimeData`.
-    RuntimeData {
-        /// Algorithm applied to the serialized JSON bytes before base64url encoding.
-        hash_algorithm: RuntimeDataHashAlgorithm,
-    },
 }
 
 /// Digest placed in the TPM quote's signed `extraData` for `RuntimeData` requests.
@@ -161,16 +147,15 @@ pub struct CvmEvidenceOptions {
     pub fetch_platform_quote: bool,
 }
 
-/// Options for [`AttestationClient::attest_guest`].
+/// Options for [`AttestationClient::attest_guest`] and
+/// [`AttestationClient::create_attestation_report`].
 #[derive(Debug, Clone, Default)]
 pub struct AttestOptions {
     /// Optional JSON object of client data.
     ///
-    /// Legacy requests base64-encode each value in `ClientPayload` as transport
-    /// metadata. [`GuestAttestationFormat::RuntimeData`] preserves JSON types
-    /// and binds the object to the TPM quote. `OsInfo` and `ArmID` are reserved
-    /// in that format. Neither format binds this field to the TEE report;
-    /// use [`user_data`](Self::user_data) for that.
+    /// Fields retain their JSON types in `RuntimeData` and are bound to the TPM
+    /// quote. `OsInfo` and `ArmID` are reserved. For data bound to the TEE
+    /// report instead, use [`user_data`](Self::user_data).
     pub client_payload: Option<String>,
     /// PCR indices to include in the quote.
     ///
@@ -250,8 +235,8 @@ pub struct AttestResult {
 /// Full guest attestation report ready to submit to a provider.
 ///
 /// This is the Rust-side representation of the JSON request body.
-/// Use [`AttestationClient::create_attestation_report`] to build one,
-/// or construct it manually from collected artifacts.
+/// Use [`AttestationClient::create_attestation_report`] to collect a fresh
+/// TPM quote bound to this request's `RuntimeData`.
 #[derive(Debug, Clone)]
 pub struct AttestationReport {
     /// Serialized JSON request body.
@@ -262,7 +247,7 @@ pub struct AttestationReport {
 
 /// TPM device evidence collected for attestation.
 ///
-/// Bundles the serializable [`TpmInfo`] (for the guest attestation JSON request).
+/// Standalone device evidence is not bound to guest `RuntimeData`.
 #[derive(Debug, Clone)]
 pub struct DeviceEvidence {
     /// The TPM attestation artifacts (AK cert/pub, PCR quote, ephemeral key, etc.).
@@ -282,6 +267,7 @@ pub struct DeviceEvidence {
 /// end-to-end attestation.
 pub struct AttestationClient {
     tpm: Tpm,
+    runtime_data_hash: RuntimeDataHashAlgorithm,
 }
 
 impl AttestationClient {
@@ -290,15 +276,25 @@ impl AttestationClient {
     /// On Linux this tries `/dev/tpmrm0` then `/dev/tpm0`.
     /// On Windows this uses TBS (TPM Base Services).
     pub fn new() -> crate::error::Result<Self> {
-        let tpm = Tpm::open()?;
-        Ok(Self { tpm })
+        Ok(Self::from_tpm(Tpm::open()?))
     }
 
     /// Create a client backed by a pre-opened [`Tpm`] handle.
     ///
     /// Useful for testing or when the caller has already opened the device.
     pub fn from_tpm(tpm: Tpm) -> Self {
-        Self { tpm }
+        Self {
+            tpm,
+            runtime_data_hash: RuntimeDataHashAlgorithm::default(),
+        }
+    }
+
+    /// Select the digest used to bind `RuntimeData` to guest quotes (default SHA-384).
+    /// This does not change the PCR bank, quote signing scheme, or TEE-only requests.
+    #[must_use]
+    pub fn with_runtime_data_hash(mut self, algorithm: RuntimeDataHashAlgorithm) -> Self {
+        self.runtime_data_hash = algorithm;
+        self
     }
 
     /// Reference to the underlying [`Tpm`] handle.
@@ -373,9 +369,9 @@ impl AttestationClient {
 
     /// Collect device evidence: AK cert/pub, PCR quote + values, ephemeral key.
     ///
-    /// The returned [`DeviceEvidence`] contains the serializable [`TpmInfo`]
-    /// (for the guest attestation JSON request) and the ephemeral key handle
-    /// needed later for token decryption.
+    /// This standalone quote has empty qualifying data. For a guest request,
+    /// use [`create_attestation_report`](Self::create_attestation_report) so the
+    /// TPM signs the digest of the request's `RuntimeData`.
     ///
     /// Pass `None` for `options` to use the default device (TPM) with
     /// OS-default PCR selection.
@@ -483,45 +479,63 @@ impl AttestationClient {
     // Report construction
     // -----------------------------------------------------------------------
 
-    /// Build a legacy guest attestation report from collected artifacts.
+    /// Build a guest request without submitting it to a provider.
     ///
-    /// This is a lower-level API for callers who want to collect evidence and
-    /// endorsements separately, then assemble the final JSON request body.
+    /// Supply collected CVM evidence and an optional endorsement, or `None` for
+    /// TrustedLaunch. This method collects fresh TPM evidence so the quote binds
+    /// the client fields and detected metadata in `RuntimeData`.
     ///
-    /// Most callers should use [`attest_guest`](Self::attest_guest) instead.
+    /// Set `client_payload` and `pcr_selection` in `options`. `user_data` must
+    /// instead be staged when calling [`get_cvm_evidence`](Self::get_cvm_evidence);
+    /// it cannot be applied to a TEE report after collection.
     pub fn create_attestation_report(
         &self,
-        device_evidence: &DeviceEvidence,
         cvm_evidence: Option<&CvmEvidence>,
         endorsement: Option<&Endorsement>,
         options: Option<&AttestOptions>,
     ) -> crate::error::Result<AttestationReport> {
+        if options.is_some_and(|o| o.user_data.is_some()) {
+            return Err(SdkError::Parse(
+                "user_data must be supplied to get_cvm_evidence or attest_guest".into(),
+            ));
+        }
+        let payload = options.and_then(|o| o.client_payload.as_deref());
+        self.build_guest_report(
+            cvm_evidence,
+            endorsement,
+            options.and_then(|o| o.pcr_selection.as_deref()),
+            RuntimeData::from_client_payload(payload)?,
+            &mut guest_attest::StageTimer::new(),
+        )
+    }
+
+    fn build_guest_report(
+        &self,
+        cvm_evidence: Option<&CvmEvidence>,
+        endorsement: Option<&Endorsement>,
+        pcr_selection: Option<&[u32]>,
+        runtime_data: RuntimeData,
+        timer: &mut guest_attest::StageTimer,
+    ) -> crate::error::Result<AttestationReport> {
         let os = OsInfo::detect()?;
-        let tcg_logs = guest_attest::collect_tcg_logs(&os);
-        let client_payload = options
-            .and_then(|o| o.client_payload.as_deref())
-            .unwrap_or("");
-
-        let isolation = build_isolation_info(cvm_evidence, endorsement)?;
-
+        let pcrs = pcr_selection.unwrap_or(&os.pcr_list);
+        let runtime_data =
+            runtime_data.into_bytes(&os, guest_attest::ImdsClient::new().get_arm_id())?;
+        let digest = crate::crypto::runtime_data_digest(&runtime_data, self.runtime_data_hash);
+        let device_evidence = self.get_tpm_evidence(Some(pcrs), &digest)?;
+        timer.mark("device_evidence");
         let params = GuestAttestationParameters {
             protocol_version: guest_attest::GUEST_ATTESTATION_PROTOCOL_VERSION.into(),
-            os_type: os.os_type,
-            os_distro: os.distro,
-            os_version_major: os.version_major,
-            os_version_minor: os.version_minor,
-            os_build: os.build,
-            tcg_logs,
-            client_payload: client_payload.to_string(),
-            tpm_info: device_evidence.tpm_info.clone(),
-            isolation,
+            runtime_data,
+            tcg_logs: guest_attest::collect_tcg_logs(&os),
+            tpm_info: device_evidence.tpm_info,
+            isolation: build_isolation_info(cvm_evidence, endorsement)?,
         };
-
         let json = params.to_json_string()?;
-
+        timer.mark("build_report");
         Ok(AttestationReport {
             json,
-            pcrs: device_evidence.pcrs.clone(),
+            pcrs: device_evidence.pcrs,
         })
     }
 
@@ -532,10 +546,15 @@ impl AttestationClient {
     /// One-shot guest attestation: collect all artifacts, build the request,
     /// submit to the provider, and return the token.
     ///
-    /// Internally this calls [`get_cvm_evidence`](Self::get_cvm_evidence),
-    /// [`get_device_evidence`](Self::get_device_evidence), and
-    /// [`create_attestation_report`](Self::create_attestation_report) to
-    /// assemble the request, then submits it to the provider with retry logic.
+    /// Every request binds `RuntimeData` to the TPM quote, even without a
+    /// [`client_payload`](AttestOptions::client_payload). `OsInfo` is detected
+    /// locally. `ArmID` comes only from IMDS and is omitted with a warning if
+    /// unavailable. A malformed or non-object payload, or a caller-supplied
+    /// `OsInfo` or `ArmID`, is an error.
+    ///
+    /// The provider must verify the TPM quote and compare its signed `extraData`
+    /// with the digest of the exact base64url-decoded `RuntimeData` bytes, not
+    /// the encoded string or reserialized JSON.
     ///
     /// If the provider returns a token, this method attempts to decrypt it as
     /// a guest attestation token envelope using the attested PCRs. On
@@ -549,17 +568,20 @@ impl AttestationClient {
     /// with no TEE evidence.
     ///
     /// Use [`AttestOptions::pcr_selection`] to override the default PCR set.
-    /// This method uses the legacy request format. To bind client data to the
-    /// TPM quote, use [`attest_guest_with_format`](Self::attest_guest_with_format).
+    /// Use [`with_runtime_data_hash`](Self::with_runtime_data_hash) to override SHA-384.
     ///
     /// # Example
     ///
     /// ```no_run
-    /// use azure_guest_attestation_sdk::{AttestationClient, Provider};
+    /// use azure_guest_attestation_sdk::{AttestOptions, AttestationClient, Provider};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let client = AttestationClient::new()?;
-    /// let result = client.attest_guest(Provider::maa("https://..."), None)?;
+    /// let options = AttestOptions {
+    ///     client_payload: Some(r#"{"nonce":"challenge"}"#.into()),
+    ///     ..Default::default()
+    /// };
+    /// let result = client.attest_guest(Provider::maa("https://..."), Some(&options))?;
     /// println!("{}", result.token.unwrap_or_default());
     /// # Ok(())
     /// # }
@@ -569,69 +591,13 @@ impl AttestationClient {
         provider: Provider,
         options: Option<&AttestOptions>,
     ) -> crate::error::Result<AttestResult> {
-        self.attest_guest_with_format(provider, options, GuestAttestationFormat::Legacy)
-    }
-
-    /// Perform one-shot guest attestation with an explicit request format.
-    ///
-    /// [`GuestAttestationFormat::Legacy`] is equivalent to [`attest_guest`](Self::attest_guest).
-    /// [`GuestAttestationFormat::RuntimeData`] requires a JSON object when
-    /// [`AttestOptions::client_payload`] is supplied. `OsInfo` is detected locally;
-    /// `ArmID` comes only from IMDS and is omitted with a warning if unavailable.
-    /// Supplying either field in the client payload is an error.
-    ///
-    /// The provider must verify the TPM quote and compare its signed `extraData`
-    /// with the digest of the exact base64url-decoded `RuntimeData` bytes, not
-    /// the encoded string or reserialized JSON.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use azure_guest_attestation_sdk::{
-    ///     AttestOptions, AttestationClient, GuestAttestationFormat, Provider,
-    /// };
-    ///
-    /// # fn main() -> Result<(), azure_guest_attestation_sdk::SdkError> {
-    /// let client = AttestationClient::new()?;
-    /// let options = AttestOptions {
-    ///     client_payload: Some(r#"{"nonce":"challenge"}"#.into()),
-    ///     ..Default::default()
-    /// };
-    /// let format = GuestAttestationFormat::RuntimeData { hash_algorithm: Default::default() };
-    /// let result = client.attest_guest_with_format(Provider::Loopback, Some(&options), format)?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn attest_guest_with_format(
-        &self,
-        provider: Provider,
-        options: Option<&AttestOptions>,
-        format: GuestAttestationFormat,
-    ) -> crate::error::Result<AttestResult> {
         let mut timer = guest_attest::StageTimer::new();
-
-        // 1. Resolve PCR selection (explicit > OS default)
-        let pcr_selection = options.and_then(|o| o.pcr_selection.clone());
+        let payload = options.and_then(|o| o.client_payload.as_deref());
+        let runtime_data = RuntimeData::from_client_payload(payload)?;
+        let pcr_selection = options.and_then(|o| o.pcr_selection.as_deref());
         timer.mark("resolve_pcrs");
 
-        let runtime_data = match format {
-            GuestAttestationFormat::Legacy => None,
-            GuestAttestationFormat::RuntimeData { hash_algorithm } => {
-                let payload = options
-                    .and_then(|o| o.client_payload.as_deref())
-                    .unwrap_or("{}");
-                Some(guest_attest::RuntimeData::new(
-                    OsInfo::detect()?,
-                    payload,
-                    hash_algorithm,
-                    || guest_attest::ImdsClient::new().get_arm_id(),
-                )?)
-            }
-        };
-
-        // 2. Try to collect CVM (TEE) evidence.
-        //    TrustedLaunch VMs don't have a CVM report NV index, so
-        //    get_cvm_evidence() will fail — treat that as TrustedLaunch.
+        // TrustedLaunch VMs don't have a CVM report NV index.
         let cvm_opts = CvmEvidenceOptions {
             user_data: options.and_then(|o| o.user_data.clone()),
             ..Default::default()
@@ -655,38 +621,13 @@ impl AttestationClient {
         };
         timer.mark("cvm_evidence");
 
-        // 3. Collect device evidence (+ ephemeral key handle)
-        let device_evidence = match &runtime_data {
-            Some(data) => {
-                let pcrs = pcr_selection.as_deref().unwrap_or(&data.os.pcr_list);
-                self.get_tpm_evidence(Some(pcrs), &data.digest)?
-            }
-            None => self.get_device_evidence(Some(&DeviceEvidenceOptions {
-                device_type: DeviceType::Tpm,
-                pcr_selection,
-            }))?,
-        };
-        timer.mark("device_evidence");
-
-        // 4. Build the attestation report (request JSON)
-        let report = match runtime_data {
-            Some(data) => AttestationReport {
-                json: data.build_request(
-                    &device_evidence.tpm_info,
-                    build_isolation_info(cvm_evidence.as_ref(), None)?,
-                )?,
-                pcrs: device_evidence.pcrs,
-            },
-            None => self.create_attestation_report(
-                &device_evidence,
-                cvm_evidence.as_ref(),
-                None,
-                options,
-            )?,
-        };
-        timer.mark("build_report");
-
-        // 5. Base64url encode and submit to provider
+        let report = self.build_guest_report(
+            cvm_evidence.as_ref(),
+            None,
+            pcr_selection,
+            runtime_data,
+            &mut timer,
+        )?;
         let encoded = guest_attest::base64_url_encode(report.json.as_bytes());
         let provider_impl = make_provider(&provider);
         let token = guest_attest::submit_to_provider(&encoded, provider_impl.as_ref())?;
@@ -978,6 +919,37 @@ mod tests {
         let opts = AttestOptions::default();
         assert!(opts.client_payload.is_none());
         assert!(opts.pcr_selection.is_none());
+    }
+
+    #[test]
+    fn guest_requests_reject_invalid_input_before_collecting_evidence() {
+        struct UnusedTpm;
+        impl azure_tpm::RawTpm for UnusedTpm {
+            fn transmit_raw(&self, _command: &[u8]) -> io::Result<Vec<u8>> {
+                panic!("invalid input must not reach the TPM");
+            }
+        }
+
+        let client = AttestationClient::from_tpm(Tpm::from_raw_reference(Box::new(UnusedTpm)));
+        let mut options = AttestOptions {
+            client_payload: Some(r#"{"ArmID":"not-from-imds"}"#.into()),
+            ..Default::default()
+        };
+        let error = client
+            .create_attestation_report(None, None, Some(&options))
+            .unwrap_err();
+        assert!(error.to_string().contains("ArmID"), "{error}");
+        options.user_data = Some(b"challenge".to_vec());
+        let error = client
+            .attest_guest(Provider::Loopback, Some(&options))
+            .unwrap_err();
+        assert!(error.to_string().contains("ArmID"), "{error}");
+
+        options.client_payload = None;
+        let error = client
+            .create_attestation_report(None, None, Some(&options))
+            .unwrap_err();
+        assert!(error.to_string().contains("user_data"), "{error}");
     }
 
     #[test]
