@@ -367,8 +367,8 @@ Commands:
      the caller.
    * `--runtime-data-hash sha256|sha384` selects the digest of the serialized
      `RuntimeData` bytes before base64url encoding (default SHA-384). The provider
-     must verify that digest against the signed TPM quote. There is no unbound
-     fallback. See the [SDK example](crates/azure-guest-attestation-sdk/README.md#binding-guest-runtimedata-to-the-tpm-quote).
+     must verify that digest against the signed TPM quote.
+     See the [SDK example](crates/azure-guest-attestation-sdk/README.md#binding-guest-runtimedata-to-the-tpm-quote).
    * `--verify-user-data` requires explicit `--user-data` and checks its parsed bytes against the returned JWT's hex-encoded runtime `user-data` claim under `x-ms-isolation-tee.x-ms-runtime` or `x-ms-runtime`.
      Exact bytes or the full 64-byte zero-padded value are accepted; missing, malformed, conflicting, or mismatched claims cause exit code 2.
      The check runs without `--decode`; with `--json`, the result includes `user_data_verified`, sets `passed` to false on failure, and includes an `error`.

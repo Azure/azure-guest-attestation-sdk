@@ -66,18 +66,17 @@ let options = AttestOptions {
 let result = client.attest_guest(Provider::Loopback, Some(&options))?;
 ```
 
-`RuntimeData` replaces the top-level OS fields and
-`ClientPayload` with one unpadded base64url string. Its JSON object preserves
-client field types and includes detected `OsInfo` and the VM's `ArmID` from
-IMDS. If IMDS is unavailable, the SDK warns and omits `ArmID`. Neither field
-can be supplied by the caller. A malformed or non-object payload is an error.
+The SDK sends `RuntimeData` as an unpadded base64url string. The underlying
+JSON object preserves client field types and includes detected `OsInfo` and
+the VM's `ArmID` from IMDS. If IMDS is unavailable, the SDK warns and omits
+`ArmID`. Neither field can be supplied by the caller. A malformed or non-object
+payload is an error.
 
 The default digest is SHA-384. To use SHA-256, configure the client with
 `client.with_runtime_data_hash(RuntimeDataHashAlgorithm::Sha256)`. The
 provider must verify the TPM quote and compare its signed `extraData` with
 the digest of the **exact decoded bytes**, without reserializing the JSON.
-There is no fallback to an unbound request. For TEE-bound data, use
-`AttestOptions::user_data` instead.
+For TEE-bound data, use `AttestOptions::user_data` instead.
 
 ### Decomposed Evidence Collection
 

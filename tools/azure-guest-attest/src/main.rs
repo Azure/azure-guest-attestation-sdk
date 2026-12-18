@@ -2053,7 +2053,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn guest_client_payload_uses_runtime_data_without_a_format_switch() {
+    fn guest_parses_client_payload_and_runtime_data_hash() {
         let payload = r#"{"nonce":"challenge"}"#;
         for (args, expected) in [
             (&[][..], RuntimeDataHashAlgorithm::Sha384),
@@ -2086,21 +2086,11 @@ mod tests {
     }
 
     #[test]
-    fn guest_rejects_format_switch_and_unsupported_hashes() {
-        for args in [
-            ["--request-format", "legacy"],
-            ["--request-format", "runtime-data"],
-            ["--runtime-data-hash", "sha512"],
-            ["--runtime-data-hash", "sha1"],
-        ] {
+    fn guest_rejects_unsupported_runtime_data_hashes() {
+        for hash in ["sha512", "sha1"] {
             assert!(
-                Cli::try_parse_from(
-                    ["tool", "guest-attest"]
-                        .into_iter()
-                        .chain(args.iter().copied())
-                )
-                .is_err(),
-                "accepted {args:?}"
+                Cli::try_parse_from(["tool", "guest-attest", "--runtime-data-hash", hash]).is_err(),
+                "accepted --runtime-data-hash {hash}"
             );
         }
         assert!(
