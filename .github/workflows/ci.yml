@@ -187,7 +187,7 @@ jobs:
       - name: Install reference-TPM prerequisites (Windows)
         if: runner.os == 'Windows'
         run: choco install strawberryperl --no-progress -y
-      - uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
       - name: SymCrypt reference-TPM integration
@@ -338,7 +338,7 @@ jobs:
         run: choco install strawberryperl --no-progress -y
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
 
