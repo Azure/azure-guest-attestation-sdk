@@ -13,7 +13,7 @@
 //! ## Sub-modules
 //!
 //! - [`provider`] — `AttestationProvider` trait, `MaaProvider`, `LoopbackProvider`
-//! - [`imds`] — `ImdsClient` for platform endorsements (VCEK chain, TD Quote)
+//! - [`imds`] — `ImdsClient` for VM metadata and platform endorsements
 //!
 //! Most callers should use [`crate::client::AttestationClient`] which composes
 //! these primitives into a clean layered API.
@@ -28,7 +28,6 @@ pub use provider::{
 };
 
 use base64::Engine;
-use serde::ser::SerializeMap;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::io;
@@ -240,51 +239,11 @@ where
     serializer.serialize_str(&s)
 }
 
-fn str_as_b64<S>(str: &str, serializer: S) -> Result<S::Ok, S::Error>
+fn as_b64url<S>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    let s = base64::engine::general_purpose::STANDARD.encode(str.as_bytes());
-    serializer.serialize_str(&s)
-}
-
-/// Client payload stored as raw JSON string (object). At serialization we
-/// parse and base64 encode each value.
-fn client_payload_b64<S>(raw: &str, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    if raw.trim().is_empty() {
-        let map = serializer.serialize_map(Some(0))?;
-        return map.end();
-    }
-    let v: serde_json::Value = match serde_json::from_str(raw) {
-        Ok(val) => val,
-        Err(_) => serde_json::Value::Object(serde_json::Map::new()),
-    };
-    if !v.is_object() {
-        let map = serializer.serialize_map(Some(0))?;
-        return map.end();
-    }
-    // SAFETY: v.is_object() was checked above, so as_object() is infallible.
-    let obj = match v.as_object() {
-        Some(o) => o,
-        None => {
-            let map = serializer.serialize_map(Some(0))?;
-            return map.end();
-        }
-    };
-    let mut m = serializer.serialize_map(Some(obj.len()))?;
-    for (k, v) in obj.iter() {
-        let val_str = if v.is_string() {
-            v.as_str().unwrap_or_default().to_string()
-        } else {
-            v.to_string()
-        };
-        let enc = base64::engine::general_purpose::STANDARD.encode(val_str.as_bytes());
-        m.serialize_entry(k, &enc)?;
-    }
-    m.end()
+    serializer.serialize_str(&base64_url_encode(data))
 }
 
 // ---------------------------------------------------------------------------
@@ -334,33 +293,24 @@ pub struct TpmInfo {
     pub enc_key_certify_info_sig: Vec<u8>,
 }
 
-/// Full guest attestation request payload sent to the attestation provider.
+pub(crate) const GUEST_ATTESTATION_PROTOCOL_VERSION: &str = "2.0";
+
+/// Guest attestation request payload sent to the attestation provider.
+///
+/// Use [`AttestationClient::create_attestation_report`](crate::AttestationClient::create_attestation_report)
+/// to collect a quote bound to the exact `RuntimeData` bytes.
 #[derive(Debug, Clone, Serialize)]
 pub struct GuestAttestationParameters {
     /// Protocol version string.
     #[serde(rename = "AttestationProtocolVersion")]
     pub protocol_version: String,
-    /// OS type (base64-encoded in wire format).
-    #[serde(rename = "OSType", serialize_with = "str_as_b64")]
-    pub os_type: String,
-    /// OS distribution name (base64-encoded in wire format).
-    #[serde(rename = "OSDistro", serialize_with = "str_as_b64")]
-    pub os_distro: String,
-    /// OS major version number.
-    #[serde(rename = "OSVersionMajor")]
-    pub os_version_major: u32,
-    /// OS minor version number.
-    #[serde(rename = "OSVersionMinor")]
-    pub os_version_minor: u32,
-    /// OS build string (base64-encoded in wire format).
-    #[serde(rename = "OSBuild", serialize_with = "str_as_b64")]
-    pub os_build: String,
+    /// Serialized UTF-8 JSON bytes whose digest is signed in the TPM quote's
+    /// `extraData`. Encoded as unpadded base64url on the wire.
+    #[serde(rename = "RuntimeData", serialize_with = "as_b64url")]
+    pub runtime_data: Vec<u8>,
     /// TCG event log bytes.
     #[serde(rename = "TcgLogs", serialize_with = "as_b64")]
     pub tcg_logs: Vec<u8>,
-    /// Client-supplied JSON payload (values are individually base64-encoded).
-    #[serde(rename = "ClientPayload", serialize_with = "client_payload_b64")]
-    pub client_payload: String,
     /// TPM artifacts (quote, certs, keys).
     #[serde(rename = "TpmInfo")]
     pub tpm_info: TpmInfo,
@@ -374,6 +324,61 @@ impl GuestAttestationParameters {
     pub fn to_json_string(&self) -> io::Result<String> {
         serde_json::to_string(self)
             .map_err(|e| io::Error::other(format!("attestation params serialization: {e}")))
+    }
+}
+
+/// Validate caller fields before staging TEE user data or contacting IMDS.
+#[derive(Debug)]
+pub(crate) struct RuntimeData {
+    fields: serde_json::Map<String, serde_json::Value>,
+}
+
+impl RuntimeData {
+    pub(crate) fn from_client_payload(client_payload: Option<&str>) -> io::Result<Self> {
+        let fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(client_payload.unwrap_or("{}")).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("RuntimeData client payload must be a JSON object: {error}"),
+                )
+            })?;
+        for key in ["OsInfo", "ArmID"] {
+            if fields.contains_key(key) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("RuntimeData.{key} is reserved and cannot be overridden"),
+                ));
+            }
+        }
+        Ok(Self { fields })
+    }
+
+    pub(crate) fn into_bytes(
+        mut self,
+        os: &OsInfo,
+        arm_id: io::Result<String>,
+    ) -> io::Result<Vec<u8>> {
+        self.fields.insert(
+            "OsInfo".into(),
+            serde_json::json!({
+                "Type": os.os_type,
+                "Distro": os.distro,
+                "VersionMajor": os.version_major,
+                "VersionMinor": os.version_minor,
+                "Build": os.build,
+            }),
+        );
+        match arm_id {
+            Ok(id) => {
+                self.fields
+                    .insert("ArmID".into(), serde_json::Value::String(id));
+            }
+            Err(error) => {
+                tracing::warn!(target: "guest_attest", %error,
+                    "Could not fetch the VM resource ID from IMDS; omitting RuntimeData.ArmID");
+            }
+        }
+        Ok(serde_json::to_vec(&self.fields)?)
     }
 }
 
@@ -1033,18 +1038,73 @@ mod tests {
         assert!(json.contains("\"EncKeyPub\":"));
     }
 
+    #[test]
+    fn runtime_data_preserves_typed_client_fields_and_detected_metadata() {
+        let os = OsInfo {
+            os_type: "Linux".into(),
+            distro: "Ubuntu".into(),
+            version_major: 22,
+            version_minor: 4,
+            build: "123".into(),
+            pcr_list: vec![0],
+        };
+        let data = RuntimeData::from_client_payload(Some(
+            r#"{"nonce":"challenge","count":42,"nested":{"values":[true,null]}}"#,
+        ))
+        .unwrap();
+        let bytes = data.into_bytes(&os, Ok("vm-resource-id".into())).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!({
+                "OsInfo": {
+                    "Type": "Linux", "Distro": "Ubuntu", "VersionMajor": 22,
+                    "VersionMinor": 4, "Build": "123"
+                },
+                "ArmID": "vm-resource-id",
+                "nonce": "challenge", "count": 42, "nested": {"values": [true, null]}
+            })
+        );
+    }
+
+    #[test]
+    fn runtime_data_includes_os_without_client_payload_or_imds() {
+        let os = OsInfo::detect().unwrap();
+        let bytes = RuntimeData::from_client_payload(None)
+            .unwrap()
+            .into_bytes(&os, Err(io::Error::other("IMDS unavailable")))
+            .unwrap();
+        let fields: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(fields.get("ArmID").is_none());
+        assert_eq!(fields["OsInfo"]["Type"], os.os_type);
+    }
+
+    #[test]
+    fn runtime_data_rejects_invalid_client_payload_before_imds() {
+        for (payload, reason) in [
+            ("", "JSON object"),
+            ("   ", "JSON object"),
+            ("not json", "JSON object"),
+            ("[]", "JSON object"),
+            ("null", "JSON object"),
+            (r#""text""#, "JSON object"),
+            (r#"{"OsInfo":{}}"#, "OsInfo"),
+            (r#"{"ArmID":"caller-id"}"#, "ArmID"),
+            (r#"{"ArmID":null}"#, "ArmID"),
+        ] {
+            let error = RuntimeData::from_client_payload(Some(payload)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(error.to_string().contains(reason), "{payload}: {error}");
+        }
+    }
+
     // GuestAttestationParameters
     #[test]
     fn guest_attestation_parameters_to_json() {
+        let bytes = br#"{"nonce":"challenge","OsInfo":{"Type":"Linux"}}"#;
         let params = GuestAttestationParameters {
             protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Ubuntu".into(),
-            os_version_major: 22,
-            os_version_minor: 4,
-            os_build: "NotApplication".into(),
+            runtime_data: bytes.to_vec(),
             tcg_logs: vec![0xAA],
-            client_payload: r#"{"key":"value"}"#.into(),
             tpm_info: TpmInfo {
                 ak_cert: vec![1],
                 ak_pub: vec![2],
@@ -1062,77 +1122,17 @@ mod tests {
             },
         };
         let json = params.to_json_string().unwrap();
-        assert!(!json.is_empty());
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(v["AttestationProtocolVersion"], "2.0");
-        assert!(v["TcgLogs"].is_string());
-        assert!(v["ClientPayload"].is_object());
-    }
-
-    #[test]
-    fn guest_attestation_params_empty_client_payload() {
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: "".into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(v["ClientPayload"].is_object());
-        assert_eq!(v["ClientPayload"].as_object().unwrap().len(), 0);
-    }
-
-    #[test]
-    fn guest_attestation_params_invalid_json_client_payload() {
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: "not valid json".into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(v["ClientPayload"].is_object());
-        assert_eq!(v["ClientPayload"].as_object().unwrap().len(), 0);
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "AttestationProtocolVersion": "2.0",
+                "RuntimeData": base64_url_encode(bytes),
+                "TcgLogs": "qg==",
+                "TpmInfo": params.tpm_info,
+                "IsolationInfo": {"Type": "TrustedLaunch"},
+            })
+        );
     }
 
     // StageTimer
@@ -1366,156 +1366,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // client_payload_b64 edge cases
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn client_payload_non_object_json_produces_empty_map() {
-        // Array payload should produce empty ClientPayload
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: "[1, 2, 3]".into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(v["ClientPayload"].is_object());
-        assert_eq!(v["ClientPayload"].as_object().unwrap().len(), 0);
-    }
-
-    #[test]
-    fn client_payload_numeric_values_encoded_as_string() {
-        use base64::engine::general_purpose::STANDARD;
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: r#"{"count":42,"flag":true}"#.into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let cp = v["ClientPayload"].as_object().unwrap();
-        assert_eq!(cp.len(), 2);
-        // Values should be base64-encoded strings
-        let count_b64 = cp["count"].as_str().unwrap();
-        let decoded = STANDARD.decode(count_b64).unwrap();
-        assert_eq!(String::from_utf8(decoded).unwrap(), "42");
-        let flag_b64 = cp["flag"].as_str().unwrap();
-        let decoded = STANDARD.decode(flag_b64).unwrap();
-        assert_eq!(String::from_utf8(decoded).unwrap(), "true");
-    }
-
-    #[test]
-    fn client_payload_nested_object_value_serialized() {
-        use base64::engine::general_purpose::STANDARD;
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: r#"{"nested":{"a":1}}"#.into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let cp = v["ClientPayload"].as_object().unwrap();
-        let nested_b64 = cp["nested"].as_str().unwrap();
-        let decoded = STANDARD.decode(nested_b64).unwrap();
-        let decoded_str = String::from_utf8(decoded).unwrap();
-        let inner: serde_json::Value = serde_json::from_str(&decoded_str).unwrap();
-        assert_eq!(inner["a"], 1);
-    }
-
-    #[test]
-    fn client_payload_whitespace_only_produces_empty_map() {
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Test".into(),
-            os_version_major: 0,
-            os_version_minor: 0,
-            os_build: "".into(),
-            tcg_logs: vec![],
-            client_payload: "   \t\n  ".into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![],
-                ak_pub: vec![],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(v["ClientPayload"].is_object());
-        assert_eq!(v["ClientPayload"].as_object().unwrap().len(), 0);
-    }
-
-    // -----------------------------------------------------------------------
     // collect_tcg_logs
     // -----------------------------------------------------------------------
 
@@ -1547,54 +1397,6 @@ mod tests {
         };
         // Running on Linux, the Windows path should return empty
         assert!(collect_tcg_logs(&os).is_empty());
-    }
-
-    // -----------------------------------------------------------------------
-    // str_as_b64 / as_b64 via GuestAttestationParameters serialization
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn os_type_and_distro_are_base64_encoded() {
-        use base64::engine::general_purpose::STANDARD;
-        let params = GuestAttestationParameters {
-            protocol_version: "2.0".into(),
-            os_type: "Linux".into(),
-            os_distro: "Ubuntu".into(),
-            os_version_major: 22,
-            os_version_minor: 4,
-            os_build: "NotApplication".into(),
-            tcg_logs: vec![0xDE, 0xAD],
-            client_payload: "".into(),
-            tpm_info: TpmInfo {
-                ak_cert: vec![1, 2, 3],
-                ak_pub: vec![4, 5, 6],
-                pcr_quote: vec![],
-                pcr_sig: vec![],
-                pcr_set: vec![],
-                pcrs: vec![],
-                enc_key_pub: vec![],
-                enc_key_certify_info: vec![],
-                enc_key_certify_info_sig: vec![],
-            },
-            isolation: IsolationInfo {
-                vm_type: IsolationType::TrustedLaunch,
-                evidence: None,
-            },
-        };
-        let json = params.to_json_string().unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        // OSType is base64(str) encoded
-        let os_type_b64 = v["OSType"].as_str().unwrap();
-        let decoded = STANDARD.decode(os_type_b64).unwrap();
-        assert_eq!(String::from_utf8(decoded).unwrap(), "Linux");
-        // OSDistro is base64(str) encoded
-        let os_distro_b64 = v["OSDistro"].as_str().unwrap();
-        let decoded = STANDARD.decode(os_distro_b64).unwrap();
-        assert_eq!(String::from_utf8(decoded).unwrap(), "Ubuntu");
-        // TcgLogs is base64(bytes) encoded
-        let tcg_b64 = v["TcgLogs"].as_str().unwrap();
-        let decoded = STANDARD.decode(tcg_b64).unwrap();
-        assert_eq!(decoded, vec![0xDE, 0xAD]);
     }
 
     // -----------------------------------------------------------------------

@@ -205,21 +205,30 @@ pub fn get_pcr_values(tpm: &Tpm, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>
     tpm.read_pcrs_sha256(pcrs)
 }
 
-/// Produce a PCR quote over the supplied PCR indices (0-23) using a transient
+/// Produce a PCR quote over the supplied PCR indices (0-23) using the persistent
 /// attestation key. Returns (attestation, signature) byte blobs.
 pub fn get_pcr_quote(tpm: &Tpm, pcrs: &[u32]) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    get_pcr_quote_with_qualifying_data(tpm, pcrs, &[])
+}
+
+pub(crate) fn get_pcr_quote_with_qualifying_data(
+    tpm: &Tpm,
+    pcrs: &[u32],
+    qualifying_data: &[u8],
+) -> io::Result<(Vec<u8>, Vec<u8>)> {
     tracing::trace!(target: "guest_attest", ?pcrs, "get_pcr_quote start");
     if let Err(e) = ensure_persistent_ak(tpm) {
         tracing::trace!(target: "guest_attest", error = %e, "ensure_persistent_ak before quote failed");
         return Err(e);
     }
-    let (quote, signature) = match tpm.quote_with_key(AK_PERSISTENT_HANDLE, pcrs) {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::trace!(target: "guest_attest", error = %e, "TPM2_Quote failed");
-            return Err(e);
-        }
-    };
+    let (quote, signature) =
+        match tpm.quote_with_key_and_qualifying_data(AK_PERSISTENT_HANDLE, pcrs, qualifying_data) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::trace!(target: "guest_attest", error = %e, "TPM2_Quote failed");
+                return Err(e);
+            }
+        };
 
     tracing::trace!(target: "guest_attest", quote = %hex_fmt(&quote), signature = %hex_fmt(&signature), "PCR quote result");
 

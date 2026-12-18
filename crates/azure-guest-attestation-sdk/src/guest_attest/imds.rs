@@ -3,8 +3,10 @@
 
 //! Azure Instance Metadata Service (IMDS) client.
 //!
-//! Provides access to platform endorsements available through IMDS / THIM:
+//! Provides access to VM metadata and platform endorsements through IMDS / THIM:
 //!
+//! - [`ImdsClient::get_region`] — Azure region for MAA endpoint selection.
+//! - [`ImdsClient::get_arm_id`] — VM resource ID for guest `RuntimeData`.
 //! - [`ImdsClient::get_vcek_chain`] — AMD SEV-SNP VCEK certificate chain.
 //! - [`ImdsClient::get_td_quote`]   — Intel TDX TD Quote.
 
@@ -31,7 +33,7 @@ fn throttle_delay(attempt: u32, retry_after: Option<&reqwest::header::HeaderValu
         .unwrap_or(THROTTLE_BASE_DELAY * 2u32.pow(attempt - 1))
 }
 
-/// Subset IMDS client for platform endorsements (SNP VCEK chain + TDX quote).
+/// Subset IMDS client for VM metadata and platform endorsements.
 ///
 /// Network errors are mapped to [`io::Error`].
 pub struct ImdsClient {
@@ -124,6 +126,17 @@ impl ImdsClient {
             return Err(io::Error::other("IMDS returned empty region"));
         }
         Ok(region)
+    }
+
+    /// Fetch the VM's Azure Resource Manager resource ID from IMDS.
+    /// An empty response is an error, not a usable `ArmID`.
+    pub fn get_arm_id(&self) -> io::Result<String> {
+        const RESOURCE_ID_ENDPOINT: &str = "http://169.254.169.254/metadata/instance/compute/resourceId?api-version=2021-01-01&format=text";
+        let arm_id = self.get_text(RESOURCE_ID_ENDPOINT)?.trim().to_string();
+        if arm_id.is_empty() {
+            return Err(io::Error::other("IMDS returned empty ArmID"));
+        }
+        Ok(arm_id)
     }
 
     /// Fetch the AMD SEV-SNP VCEK certificate chain from Azure THIM / IMDS.
@@ -573,7 +586,7 @@ mod tests {
         assert_eq!(result, b"only-vcek");
     }
 
-    // ---- get_region: mock the private get_text helper ----------------------
+    // ---- VM metadata: mock the private get_text helper ---------------------
 
     fn fake_get_text_region(_self: &ImdsClient, _url: &str) -> io::Result<String> {
         // Whitespace around the region should be trimmed.
@@ -593,12 +606,35 @@ mod tests {
         assert_eq!(client.get_region().unwrap(), "eastus");
     }
 
+    fn fake_get_text_arm_id(_self: &ImdsClient, url: &str) -> io::Result<String> {
+        assert_eq!(
+            url,
+            "http://169.254.169.254/metadata/instance/compute/resourceId?api-version=2021-01-01&format=text"
+        );
+        Ok("  /subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm\n".into())
+    }
+
+    #[test]
+    fn get_arm_id_reads_and_trims_vm_resource_id() {
+        let _guard = inject_guard();
+        let mut injector = InjectorPP::new();
+        unsafe {
+            injector
+                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_text))
+                .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_get_text_arm_id));
+        }
+        assert_eq!(
+            ImdsClient::new().get_arm_id().unwrap(),
+            "/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+        );
+    }
+
     fn fake_get_text_empty(_self: &ImdsClient, _url: &str) -> io::Result<String> {
         Ok("   \n".to_string())
     }
 
     #[test]
-    fn get_region_empty_body_errors() {
+    fn get_region_and_arm_id_reject_empty_bodies() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
         unsafe {
@@ -612,6 +648,8 @@ mod tests {
             err.to_string().contains("empty region"),
             "expected empty-region error: {err}"
         );
+        let err = client.get_arm_id().unwrap_err();
+        assert!(err.to_string().contains("empty ArmID"), "{err}");
     }
 
     fn fake_get_text_status_error(_self: &ImdsClient, _url: &str) -> io::Result<String> {
@@ -620,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn get_region_non_success_status_propagates() {
+    fn get_region_and_arm_id_propagate_non_success_status() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
         unsafe {
@@ -636,5 +674,7 @@ mod tests {
             err.to_string().contains("status 404"),
             "expected propagated status error: {err}"
         );
+        let err = client.get_arm_id().unwrap_err();
+        assert!(err.to_string().contains("status 404"), "{err}");
     }
 }

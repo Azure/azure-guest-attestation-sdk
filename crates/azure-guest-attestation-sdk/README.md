@@ -49,33 +49,59 @@ let result = client.attest_guest(
 println!("Token: {}", result.token.unwrap_or_default());
 ```
 
-### Decomposed Evidence Collection
+### Binding guest RuntimeData to the TPM quote
 
-For finer control, collect evidence and build the report in stages:
+Every guest request includes `RuntimeData`, even when no client data is
+provided. Pass a JSON object in `AttestOptions::client_payload` to include
+additional fields in the data covered by the TPM quote:
 
 ```rust
-use azure_guest_attestation_sdk::{AttestationClient, Provider};
+use azure_guest_attestation_sdk::{AttestOptions, AttestationClient, Provider};
 
 let client = AttestationClient::new()?;
+let options = AttestOptions {
+    client_payload: Some(r#"{"nonce":"challenge","attempt":1}"#.into()),
+    ..Default::default()
+};
+let result = client.attest_guest(Provider::Loopback, Some(&options))?;
+```
 
-// Step 1: Collect CVM (TEE) evidence
+The SDK sends `RuntimeData` as an unpadded base64url string. The underlying
+JSON object preserves client field types and includes detected `OsInfo` and
+the VM's `ArmID` from IMDS. If IMDS is unavailable, the SDK warns and omits
+`ArmID`. Neither field can be supplied by the caller. A malformed or non-object
+payload is an error.
+
+The default digest is SHA-384. To use SHA-256, configure the client with
+`client.with_runtime_data_hash(RuntimeDataHashAlgorithm::Sha256)`. The
+provider must verify the TPM quote and compare its signed `extraData` with
+the digest of the **exact decoded bytes**, without reserializing the JSON.
+For TEE-bound data, use `AttestOptions::user_data` instead.
+
+### Decomposed Evidence Collection
+
+To build a request without submitting it, collect CVM evidence first. Pass
+`None` instead of CVM evidence for TrustedLaunch.
+
+```rust
+use azure_guest_attestation_sdk::{AttestOptions, AttestationClient};
+
+let client = AttestationClient::new()?;
 let cvm_evidence = client.get_cvm_evidence(None)?;
-
-// Step 2: Collect device evidence (AK cert, PCR quote, ephemeral key)
-use azure_guest_attestation_sdk::{DeviceType, DeviceEvidenceOptions};
-let device_evidence = client.get_device_evidence(Some(&DeviceEvidenceOptions {
-    device_type: DeviceType::Tpm,
+let options = AttestOptions {
+    client_payload: Some(r#"{"nonce":"challenge"}"#.into()),
     pcr_selection: Some(vec![0, 1, 2, 7]),
-}))?;
-
-// Step 3: Build the attestation report
-let report = client.create_attestation_report(
-    &device_evidence, Some(&cvm_evidence), None, None,
-)?;
-
-// Step 4: Submit to provider (or inspect report.json directly)
+    ..Default::default()
+};
+let report = client.create_attestation_report(Some(&cvm_evidence), None, Some(&options))?;
 println!("Request JSON: {}", report.json);
 ```
+
+**Migration:** Remove the `DeviceEvidence` argument from
+`create_attestation_report`. The method now collects a fresh TPM quote after
+preparing `RuntimeData`. `get_device_evidence` is for standalone TPM evidence
+only. Set TEE `user_data` on `CvmEvidenceOptions` when collecting CVM evidence,
+not when assembling the report.
 
 ### Low-level TPM Usage
 

@@ -30,6 +30,7 @@ use azure_guest_attestation_sdk::tpm::commands::TpmCommandExt;
 use azure_guest_attestation_sdk::tpm::device::Tpm;
 use azure_guest_attestation_sdk::tpm::event_log::{self, SpecIdEvent};
 use azure_guest_attestation_sdk::tpm::types::PcrAlgorithm;
+use azure_guest_attestation_sdk::RuntimeDataHashAlgorithm;
 use base64::Engine;
 
 type PcrBank = (PcrAlgorithm, Vec<(u32, Vec<u8>)>);
@@ -79,6 +80,14 @@ struct TeeReportArgs {
 enum SavedReportKind {
     Snp,
     Tdx,
+}
+
+fn parse_runtime_data_hash(value: &str) -> Result<RuntimeDataHashAlgorithm, &'static str> {
+    match value.to_ascii_lowercase().as_str() {
+        "sha256" => Ok(RuntimeDataHashAlgorithm::Sha256),
+        "sha384" => Ok(RuntimeDataHashAlgorithm::Sha384),
+        _ => Err("expected sha256 or sha384"),
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -202,16 +211,19 @@ enum Commands {
         #[arg(long)]
         endpoint: Option<String>,
         /// Optional user data (<=64 bytes, same format as cvm-report) bound
-        /// into the TEE report via the runtime claims. Unlike --client-payload
-        /// this IS covered by the hardware signature.
+        /// into the TEE report via the runtime claims, separate from the TPM quote
         #[arg(long = "user-data", value_name = "DATA", default_value = "")]
         user_data: String,
         /// Require returned runtime claims to match --user-data (does not verify JWT signatures)
         #[arg(long, requires = "user_data")]
         verify_user_data: bool,
-        /// Optional JSON object of key-value pairs to embed (values base64 encoded) in ClientPayload
+        /// JSON object of client fields bound to the TPM quote in RuntimeData.
+        /// OsInfo and ArmID are reserved
         #[arg(long, value_name = "JSON", default_value = "{}")]
         client_payload: String,
+        /// Digest of RuntimeData JSON bytes before base64url encoding: sha256 or sha384
+        #[arg(long, value_name = "ALGORITHM", value_parser = parse_runtime_data_hash, default_value = "sha384")]
+        runtime_data_hash: RuntimeDataHashAlgorithm,
         /// Decode returned JWT (if it looks like one) and pretty print header/payload JSON
         #[arg(long)]
         decode: bool,
@@ -1110,6 +1122,7 @@ fn main() -> anyhow::Result<()> {
             user_data,
             verify_user_data,
             client_payload,
+            runtime_data_hash,
             decode,
             show_request,
             pcr_index,
@@ -1160,14 +1173,15 @@ fn main() -> anyhow::Result<()> {
                 }
                 other => return Err(anyhow::anyhow!("Unknown provider: {other}")),
             };
-            let client = azure_guest_attestation_sdk::client::AttestationClient::from_tpm(tpm);
+            let client = azure_guest_attestation_sdk::client::AttestationClient::from_tpm(tpm)
+                .with_runtime_data_hash(runtime_data_hash);
             let pcr_selection = if pcr_index.is_empty() {
                 None
             } else {
                 Some(validate_pcr_filter(&pcr_index)?)
             };
             let opts = azure_guest_attestation_sdk::client::AttestOptions {
-                client_payload: Some(client_payload.clone()),
+                client_payload: Some(client_payload),
                 pcr_selection,
                 user_data: if ud.is_empty() && !verify_user_data {
                     None
@@ -2037,6 +2051,52 @@ mod tests {
     use core::mem::size_of;
     use serde_json::json;
     use std::path::PathBuf;
+
+    #[test]
+    fn guest_parses_client_payload_and_runtime_data_hash() {
+        let payload = r#"{"nonce":"challenge"}"#;
+        for (args, expected) in [
+            (&[][..], RuntimeDataHashAlgorithm::Sha384),
+            (
+                &["--runtime-data-hash", "sha256"][..],
+                RuntimeDataHashAlgorithm::Sha256,
+            ),
+            (
+                &["--runtime-data-hash", "sha384"][..],
+                RuntimeDataHashAlgorithm::Sha384,
+            ),
+        ] {
+            let cli = Cli::try_parse_from(
+                ["tool", "guest-attest", "--client-payload", payload]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let Commands::GuestAttest {
+                client_payload,
+                runtime_data_hash,
+                ..
+            } = cli.command
+            else {
+                panic!("expected guest-attest");
+            };
+            assert_eq!(client_payload, payload);
+            assert_eq!(runtime_data_hash, expected);
+        }
+    }
+
+    #[test]
+    fn guest_rejects_unsupported_runtime_data_hashes() {
+        for hash in ["sha512", "sha1"] {
+            assert!(
+                Cli::try_parse_from(["tool", "guest-attest", "--runtime-data-hash", hash]).is_err(),
+                "accepted --runtime-data-hash {hash}"
+            );
+        }
+        assert!(
+            Cli::try_parse_from(["tool", "tee-attest", "--runtime-data-hash", "sha384"]).is_err()
+        );
+    }
 
     #[test]
     fn guest_user_data_verification_requires_explicit_input() {

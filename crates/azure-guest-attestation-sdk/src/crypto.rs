@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! AES-GCM backend for decrypting the MAA guest-attestation token envelope.
+//! Cryptographic backends for guest request binding and MAA token decryption.
 //!
 //! The MAA "Transport Key" flow returns the attestation JWT encrypted under an
 //! AES-GCM inner key (itself RSA-unwrapped by the TPM ephemeral key). Decrypting
@@ -20,6 +20,26 @@
 //! with either backend. At least one backend must be selected.
 
 use std::io;
+
+use crate::client::RuntimeDataHashAlgorithm;
+
+pub(crate) fn runtime_data_digest(data: &[u8], algorithm: RuntimeDataHashAlgorithm) -> Vec<u8> {
+    #[cfg(feature = "symcrypt")]
+    {
+        match algorithm {
+            RuntimeDataHashAlgorithm::Sha256 => symcrypt::hash::sha256(data).to_vec(),
+            RuntimeDataHashAlgorithm::Sha384 => symcrypt::hash::sha384(data).to_vec(),
+        }
+    }
+    #[cfg(not(feature = "symcrypt"))]
+    {
+        use sha2::{Digest, Sha256, Sha384};
+        match algorithm {
+            RuntimeDataHashAlgorithm::Sha256 => Sha256::digest(data).to_vec(),
+            RuntimeDataHashAlgorithm::Sha384 => Sha384::digest(data).to_vec(),
+        }
+    }
+}
 
 pub(crate) fn http_client_builder() -> reqwest::blocking::ClientBuilder {
     let builder = reqwest::blocking::Client::builder();

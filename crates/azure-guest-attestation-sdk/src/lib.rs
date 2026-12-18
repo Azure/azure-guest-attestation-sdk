@@ -35,8 +35,8 @@
 //!
 //! | Level | Entry point | Description |
 //! |-------|------------|-------------|
-//! | **High** | [`AttestationClient::attest_guest`] | One-shot: collect evidence → build report → submit → token |
-//! | **Mid** | [`AttestationClient::get_cvm_evidence`], [`get_device_evidence`](AttestationClient::get_device_evidence), [`get_endorsement`](AttestationClient::get_endorsement), [`create_attestation_report`](AttestationClient::create_attestation_report) | Collect and assemble artifacts separately |
+//! | **High** | [`AttestationClient::attest_guest`] | One-shot: collect evidence → build a TPM-bound request → submit → token |
+//! | **Mid** | [`AttestationClient::get_cvm_evidence`], [`get_endorsement`](AttestationClient::get_endorsement), [`create_attestation_report`](AttestationClient::create_attestation_report) | Collect CVM evidence and build a guest request without submission |
 //! | **Low** | [`tpm`], [`tee_report`], [`report`], [`endorsement`], [`cose`] | Direct TPM commands, TEE report parsing, THIM client, COSE parser |
 //! | **Parse** | [`parse`] | Stateless parsing of reports, quotes, and tokens |
 
@@ -44,7 +44,7 @@
 pub mod client;
 /// Minimal COSE_Sign1 (RFC 9052) parser.
 pub mod cose;
-/// AES-GCM backend for token decryption (pure-Rust or platform crypto).
+/// Cryptographic backends for guest request binding and token decryption.
 mod crypto;
 /// TDX endorsement retrieval from Azure THIM.
 pub mod endorsement;
@@ -67,7 +67,7 @@ pub mod verify;
 pub use client::{
     AttestOptions, AttestResult, AttestationClient, AttestationReport, CvmEvidence,
     CvmEvidenceOptions, DeviceEvidence, DeviceEvidenceOptions, DeviceType, Endorsement,
-    EndorsementKind, PlatformAttestOptions, Provider,
+    EndorsementKind, PlatformAttestOptions, Provider, RuntimeDataHashAlgorithm,
 };
 pub use error::SdkError;
 pub use parse::TokenClaims;

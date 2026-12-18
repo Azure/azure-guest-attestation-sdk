@@ -164,7 +164,7 @@ Features:
 - TPM 2.0 command support (CreatePrimary, Sign, Quote, PCR operations, NV storage)
 - TEE report parsing (Intel TDX, AMD SEV-SNP, VBS)
 - High-level `AttestationClient` API with decomposed evidence collection and MAA integration
-- `DeviceEvidence` / `CvmEvidence` types for step-by-step attestation workflows
+- `CvmEvidence` for staged guest report creation and `DeviceEvidence` for standalone TPM inspection
 - TDX endorsement retrieval from Azure THIM (`endorsement` module / `ThimClient`)
 - COSE_Sign1 payload extraction (`cose` module — RFC 9052)
 - Stateless `parse` module for offline report / token inspection
@@ -350,8 +350,8 @@ Commands:
    * For TDX: fetches a TD quote via IMDS.
    * Output defaults to hex; `--base64` switches to standard base64.
 
-* `azure-guest-attest guest-attest [--provider loopback|maa] [--endpoint <MAA_URL>] [--user-data <DATA>] [--verify-user-data] [--decode] [--show-request]`
-   * Collects TPM + TEE evidence, builds a GuestAttestationParameters JSON payload, base64url encodes it and submits to the selected provider.
+* `azure-guest-attest guest-attest [--provider loopback|maa] [--endpoint <MAA_URL>] [--client-payload <JSON>] [--runtime-data-hash sha256|sha384] [--user-data <DATA>] [--verify-user-data] [--decode] [--show-request]`
+   * Collects TPM + TEE evidence, builds a guest request, base64url encodes it and submits it to the selected provider.
    * Providers:
       * `loopback` (default): Returns an echo token embedding the request (testing only).
       * `maa`: Calls Microsoft Azure Attestation endpoint (default endpoint currently set to shared WEU sample: `https://sharedweu.weu.attest.azure.net/attest/AzureGuest?api-version=2020-10-01`).
@@ -359,8 +359,16 @@ Commands:
      `cvm-report`) is staged into the user-data NV index, so the platform carries it as
      `user-data` in the runtime claims. Since `report_data` is a hash over those claims,
      the value is covered by the hardware signature.
-      * This differs from `--client-payload`, which is transport-level metadata in the
-        request JSON and is **not** bound to the TEE report. Use `--user-data` for a nonce.
+   * `--client-payload <JSON>` supplies a JSON object (default `{}`). Every guest
+     request binds these fields and detected `OsInfo` to the TPM quote via
+     `RuntimeData`, **not** to the TEE report. JSON types are preserved. The SDK
+     looks up `ArmID` via IMDS, even for loopback. If unavailable, it logs a
+     warning and omits the ID. Neither `OsInfo` nor `ArmID` may be supplied by
+     the caller.
+   * `--runtime-data-hash sha256|sha384` selects the digest of the serialized
+     `RuntimeData` bytes before base64url encoding (default SHA-384). The provider
+     must verify that digest against the signed TPM quote.
+     See the [SDK example](crates/azure-guest-attestation-sdk/README.md#binding-guest-runtimedata-to-the-tpm-quote).
    * `--verify-user-data` requires explicit `--user-data` and checks its parsed bytes against the returned JWT's hex-encoded runtime `user-data` claim under `x-ms-isolation-tee.x-ms-runtime` or `x-ms-runtime`.
      Exact bytes or the full 64-byte zero-padded value are accepted; missing, malformed, conflicting, or mismatched claims cause exit code 2.
      The check runs without `--decode`; with `--json`, the result includes `user_data_verified`, sets `passed` to false on failure, and includes an `error`.
@@ -379,6 +387,15 @@ azure-guest-attest isolation-evidence --base64
 
 # Guest attestation loopback with decoded echo token
 azure-guest-attest guest-attest --provider loopback --show-request --decode
+
+# Bind client data to the TPM quote using SHA-384 (default) or SHA-256.
+# Scope JSON quote escaping to this block for Windows PowerShell 5.1 and PowerShell 7.
+& {
+    $PSNativeCommandArgumentPassing = 'Legacy'
+    $payload = '{"nonce":"challenge"}'.Replace('"', '\"')
+    azure-guest-attest guest-attest --client-payload $payload --show-request
+    azure-guest-attest guest-attest --client-payload $payload --runtime-data-hash sha256 --show-request
+}
 
 # Guest attestation against MAA shared WEU endpoint
 azure-guest-attest guest-attest --provider maa --decode
@@ -487,7 +504,7 @@ Remove-Item Env:AZURE_GUEST_ATTESTATION_LOG
 
 ## Development Notes
 
-* `AttestationClient::attest_guest()` internally decomposes into `get_cvm_evidence()` → `get_device_evidence()` → `create_attestation_report()` → `submit_to_provider()`, each callable independently.
+* `AttestationClient::attest_guest()` and `create_attestation_report()` both collect fresh TPM evidence after preparing `RuntimeData`. Use `create_attestation_report()` with pre-collected CVM evidence to build a request without submitting it.
 * Attestation provider abstraction supports loopback & MAA; future providers can implement the `AttestationProvider` trait.
 * Submission helpers (`submit_to_provider`, `submit_tee_only`) include retry logic with exponential backoff.
 * Tool (`azure-guest-attest`) serves as a reference usage + regression harness.

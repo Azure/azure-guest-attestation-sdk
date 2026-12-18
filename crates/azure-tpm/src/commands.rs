@@ -10,7 +10,8 @@
 //! # Supported Commands
 //!
 //! - **Key Management**: `create_primary`, `create_primary_ecc`, `load`, `flush_context`, `evict_control`
-//! - **Signing/Verification**: `sign`, `verify_signature`, `quote_with_key`, `certify_with_key`
+//! - **Signing/Verification**: `sign`, `verify_signature`, `quote_with_key`,
+//!   `quote_with_key_and_qualifying_data`, `certify_with_key`
 //! - **PCR Operations**: `read_pcrs_sha256`, `read_pcrs_for_alg`, `compute_pcr_policy_digest`
 //! - **NV Storage**: `read_nv_index`, `write_nv_index`, `nv_define_space`, `nv_undefine_space`
 //! - **Crypto**: `rsa_decrypt`
@@ -108,8 +109,19 @@ pub trait TpmCommandExt: RawTpm {
         in_private: &[u8],
         in_public: &[u8],
     ) -> io::Result<LoadedObject>;
-    /// Generate a TPM2_Quote over the specified PCRs using the given signing key.
+    /// Generate a TPM2_Quote over the specified PCRs with empty qualifying data.
     fn quote_with_key(&self, key_handle: u32, pcrs: &[u32]) -> io::Result<(Vec<u8>, Vec<u8>)>;
+    /// Generate a TPM2_Quote with up to 64 bytes of qualifying data.
+    ///
+    /// The TPM signs these bytes verbatim in `TPMS_ATTEST.extraData`. As with
+    /// [`quote_with_key`](Self::quote_with_key), the PCR bank and RSASSA
+    /// signature use SHA-256. Returns the attestation and raw signature.
+    fn quote_with_key_and_qualifying_data(
+        &self,
+        key_handle: u32,
+        pcrs: &[u32],
+        qualifying_data: &[u8],
+    ) -> io::Result<(Vec<u8>, Vec<u8>)>;
     /// Certify an object with a signing key. Returns (attestation, signature).
     fn certify_with_key(
         &self,
@@ -414,6 +426,16 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 
     fn quote_with_key(&self, key_handle: u32, pcrs: &[u32]) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        self.quote_with_key_and_qualifying_data(key_handle, pcrs, &[])
+    }
+
+    fn quote_with_key_and_qualifying_data(
+        &self,
+        key_handle: u32,
+        pcrs: &[u32],
+        qualifying_data: &[u8],
+    ) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        validate_qualifying_data(qualifying_data)?;
         // Validate PCR indices
         for &p in pcrs {
             if p > 23 {
@@ -425,7 +447,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         }
         let pcr_selection = PcrSelectionList::from_pcrs(pcrs);
         let parameters = QuoteCommandParameters {
-            qualifying_data: Tpm2bBytes(Vec::new()),
+            qualifying_data: Tpm2bBytes(qualifying_data.to_vec()),
             scheme: TpmtSigScheme::Rsassa(ALG_SHA256),
             pcr_selection,
         };
@@ -940,12 +962,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         size: u16,
         offset: u16,
     ) -> io::Result<(Vec<u8>, Vec<u8>)> {
-        if qualifying_data.len() > 64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "qualifying_data too large (max 64 bytes)",
-            ));
-        }
+        validate_qualifying_data(qualifying_data)?;
 
         // NV_Certify has 3 handles but only 2 need authorization:
         // - signHandle: the signing key (needs auth)
@@ -977,6 +994,16 @@ impl<T: RawTpm> TpmCommandExt for T {
 
         Ok((parsed.parameters.certify_info, signature_bytes))
     }
+}
+
+fn validate_qualifying_data(qualifying_data: &[u8]) -> io::Result<()> {
+    if qualifying_data.len() > 64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "qualifying_data too large (max 64 bytes)",
+        ));
+    }
+    Ok(())
 }
 
 /// Helper to build a three-byte PCR bitmap for SHA256 bank given list of PCR indices.
@@ -1931,6 +1958,38 @@ mod validation_tests {
         let tpm = PanicTpm;
         let err = tpm.quote_with_key(0x8100_0003, &[0, 1, 100]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn quote_with_key_marshals_empty_or_supplied_qualifying_data() {
+        struct CheckQuote<'a>(&'a [u8]);
+
+        impl RawTpm for CheckQuote<'_> {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                // The TPM header and signing handle precede the sized authorization area.
+                let mut cursor = 10 + 4;
+                let auth_size = u32::unmarshal(command, &mut cursor)? as usize;
+                cursor += auth_size;
+                assert_eq!(Tpm2bBytes::unmarshal(command, &mut cursor)?.0, self.0);
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        }
+
+        let data = [0xa5; 64];
+        for result in [
+            CheckQuote(&[]).quote_with_key(0x8100_0003, &[0]),
+            CheckQuote(&data).quote_with_key_and_qualifying_data(0x8100_0003, &[0], &data),
+        ] {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        }
+    }
+
+    #[test]
+    fn quote_with_key_rejects_qualifying_data_over_64() {
+        let error = PanicTpm
+            .quote_with_key_and_qualifying_data(0x8100_0003, &[0], &[0; 65])
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     // ── read_pcrs_for_alg: validation ───────────────────────────────

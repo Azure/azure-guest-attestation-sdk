@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `TpmCommandExt::quote_with_key_and_qualifying_data` includes caller-supplied
+  bytes in the TPM quote's signed `extraData`.
+
 - Optional `symcrypt` backend for SDK/TPM primitives, explicit rustls TLS,
   pinned-root offline verification, and the workspace tools. Native library
   setup, deployment boundaries, and backend selection are documented in
@@ -71,11 +74,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so the platform includes it as `user-data` in the runtime claims — and
   because `report_data` is a hash over those claims, it is covered by the
   hardware signature.
-  - Note this is **not** the same as `guest-attest --client-payload`, which is
-    transport-level metadata in the request JSON and is not bound to the report.
+  - `guest-attest --client-payload` is bound to the TPM quote, not the TEE report.
   - New `AttestOptions::user_data` and `PlatformAttestOptions::user_data`.
 
 ### Changed
+
+- **Breaking:** Guest requests now always bind `RuntimeData` to the TPM quote.
+  `GuestAttestationParameters::runtime_data` contains the client fields,
+  detected `OsInfo`, and `ArmID` from IMDS when available. Client data must
+  be a JSON object and cannot override `OsInfo` or `ArmID`.
+  The digest defaults to SHA-384; use `AttestationClient::with_runtime_data_hash`
+  or `--runtime-data-hash` to select SHA-256. Providers must support this format.
+- **Breaking:** `create_attestation_report` no longer accepts `DeviceEvidence`.
+  It collects a fresh TPM quote over the prepared runtime data. See the
+  [SDK migration example](crates/azure-guest-attestation-sdk/README.md#decomposed-evidence-collection).
 
 - IMDS/MAA initialization no longer falls back to an
   untimed HTTP client if constructing the selected client fails.
