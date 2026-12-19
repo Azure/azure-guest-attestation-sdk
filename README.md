@@ -219,20 +219,9 @@ The `tools/azure-guest-attest/` directory contains a cross-platform command line
 cargo build -p azure-guest-attest --release
 ```
 
-#### Static Build on Windows
-
-For creating a fully static binary on Windows (with statically linked CRT), use the `static` feature:
-
-**MSVC toolchain:**
-```powershell
-$env:RUSTFLAGS="-Ctarget-feature=+crt-static"
-cargo build -p azure-guest-attest --features static --release
-```
-
-**GNU toolchain (MinGW):**
-```powershell
-cargo build -p azure-guest-attest --features static --release
-```
+For [Linux builds, including the static musl release target](tools/azure-guest-attest/BUILDING.md#linux),
+and [Windows MSVC CRT linking](tools/azure-guest-attest/BUILDING.md#static-crt-build-windows-msvc),
+see the CLI build guide. The CLI has no `static` Cargo feature.
 
 ### Help
 
