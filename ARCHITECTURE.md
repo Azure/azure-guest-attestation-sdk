@@ -112,10 +112,10 @@ crates/azure-guest-attestation-sdk/src/
 │   │   ├── symcrypt.rs
 │   │   └── windows.rs
 │   ├── snp/
-│   │   └── vcek.rs   # AMD VCEK certificate-chain verification
+│   │   └── vcek.rs   # VCEK leaf-role and report-binding checks (requires an already chain-verified VCEK)
 │   ├── mod.rs
 │   ├── roots.rs      # Pinned AMD and Intel roots
-│   ├── snp.rs        # SNP report verification
+│   ├── snp.rs        # SNP verification: VCEK chain to pinned AMD root (establishes trust), report signature, then vcek checks
 │   └── tdx.rs        # TDX quote and certificate-chain verification
 └── tpm/
     ├── mod.rs         # Re-exports from azure-tpm + attestation module
