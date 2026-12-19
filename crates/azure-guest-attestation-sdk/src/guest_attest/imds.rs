@@ -3,12 +3,16 @@
 
 //! Azure Instance Metadata Service (IMDS) client.
 //!
-//! Provides access to platform endorsements available through IMDS / THIM:
+//! Provides access to VM metadata and platform endorsements available through
+//! IMDS / THIM:
 //!
+//! - [`ImdsClient::get_region`]     — Azure region of the current VM.
 //! - [`ImdsClient::get_vcek_chain`] — AMD SEV-SNP VCEK certificate chain.
 //! - [`ImdsClient::get_td_quote`]   — Intel TDX TD Quote.
 
 use reqwest::blocking::Client;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use std::io;
 use std::time::Duration;
 
@@ -31,7 +35,147 @@ fn throttle_delay(attempt: u32, retry_after: Option<&reqwest::header::HeaderValu
         .unwrap_or(THROTTLE_BASE_DELAY * 2u32.pow(attempt - 1))
 }
 
-/// Subset IMDS client for platform endorsements (SNP VCEK chain + TDX quote).
+/// Base64 encoding of the TDX report in an IMDS `/acc/tdquote` request.
+///
+/// IMDS is first asked with [`Standard`](Self::Standard); on a non-throttled
+/// failure the request is retried once with [`UrlSafe`](Self::UrlSafe), which
+/// some older IMDS deployments expect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReportEncoding {
+    /// Standard base64 with padding (first attempt).
+    Standard,
+    /// URL-safe base64 without padding (fallback attempt).
+    UrlSafe,
+}
+
+impl ReportEncoding {
+    fn encode(self, report: &[u8]) -> String {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        use base64::Engine;
+        match self {
+            Self::Standard => STANDARD.encode(report),
+            Self::UrlSafe => URL_SAFE_NO_PAD.encode(report),
+        }
+    }
+
+    /// Label for transport errors, e.g. `tdquote http (std b64) error`.
+    fn transport_label(self) -> &'static str {
+        match self {
+            Self::Standard => "std b64",
+            Self::UrlSafe => "url b64",
+        }
+    }
+
+    /// Prefix for response errors, e.g. `tdquote fallback throttled`.
+    fn attempt_prefix(self) -> &'static str {
+        match self {
+            Self::Standard => "tdquote",
+            Self::UrlSafe => "tdquote fallback",
+        }
+    }
+}
+
+/// Why a successful IMDS `/acc/tdquote` response body did not yield a quote.
+#[derive(Debug, PartialEq, Eq)]
+enum TdQuoteBodyError {
+    /// The body is not JSON or has no string `quote` field.
+    MissingQuote,
+    /// The `quote` field is neither standard nor URL-safe (unpadded) base64.
+    Undecodable,
+}
+
+/// Successful IMDS `/acc/tdquote` response body.
+#[derive(Debug, Deserialize)]
+struct TdQuoteResponse {
+    /// Base64 TD Quote; IMDS may use standard or URL-safe unpadded encoding.
+    quote: String,
+}
+
+impl TdQuoteResponse {
+    fn parse(body: &str) -> Result<Self, TdQuoteBodyError> {
+        serde_json::from_str(body).map_err(|_| TdQuoteBodyError::MissingQuote)
+    }
+
+    fn decode(&self) -> Result<Vec<u8>, TdQuoteBodyError> {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        use base64::Engine;
+        STANDARD
+            .decode(&self.quote)
+            .or_else(|_| URL_SAFE_NO_PAD.decode(&self.quote))
+            .map_err(|_| TdQuoteBodyError::Undecodable)
+    }
+}
+
+/// Map a successful `/acc/tdquote` body to the quote or a descriptive error.
+fn tdquote_from_success_body(body: &str, encoding: ReportEncoding) -> io::Result<Vec<u8>> {
+    TdQuoteResponse::parse(body)
+        .and_then(|r| r.decode())
+        .map_err(|e| match (e, encoding) {
+            (TdQuoteBodyError::Undecodable, ReportEncoding::Standard) => io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unable to base64 decode returned quote",
+            ),
+            (TdQuoteBodyError::Undecodable, ReportEncoding::UrlSafe) => io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unable to base64 decode returned quote (fallback)",
+            ),
+            (TdQuoteBodyError::MissingQuote, _) => io::Error::other(format!(
+                "{} success status but missing/invalid JSON: {body}",
+                encoding.attempt_prefix()
+            )),
+        })
+}
+
+/// THIM AMD certification response (`/metadata/THIM/amd/certification`).
+///
+/// Deserialization is deliberately lenient to preserve the public behavior of
+/// [`ImdsClient::get_vcek_chain`]: a missing or non-string `vcekCert` /
+/// `certificateChain` (or a non-object body) yields an empty field rather
+/// than an error. Only invalid JSON fails.
+#[derive(Debug, Deserialize)]
+#[serde(from = "serde_json::Value")]
+struct ThimAmdCertification {
+    /// PEM VCEK leaf certificate (`vcekCert`).
+    vcek_cert: String,
+    /// PEM ASK + ARK certificates (`certificateChain`).
+    certificate_chain: String,
+}
+
+impl From<serde_json::Value> for ThimAmdCertification {
+    fn from(v: serde_json::Value) -> Self {
+        let field = |name: &str| {
+            v.get(name)
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Self {
+            vcek_cert: field("vcekCert"),
+            certificate_chain: field("certificateChain"),
+        }
+    }
+}
+
+impl ThimAmdCertification {
+    /// PEM VCEK chain: the leaf followed by the ASK/ARK chain.
+    fn into_pem_chain(self) -> Vec<u8> {
+        let mut pem = self.vcek_cert;
+        pem.push_str(&self.certificate_chain);
+        pem.into_bytes()
+    }
+}
+
+/// Turn an IMDS `compute/location` text body into a region name.
+fn region_from_text(body: &str) -> io::Result<String> {
+    let region = body.trim();
+    if region.is_empty() {
+        return Err(io::Error::other("IMDS returned empty region"));
+    }
+    Ok(region.to_string())
+}
+
+/// Subset IMDS client for VM region lookup and platform endorsements
+/// (SNP VCEK chain + TDX quote).
 ///
 /// Network errors are mapped to [`io::Error`].
 pub struct ImdsClient {
@@ -62,7 +206,9 @@ impl ImdsClient {
         Self { http }
     }
 
-    fn get_json(&self, url: &str) -> io::Result<serde_json::Value> {
+    /// GET a URL with the IMDS `Metadata: true` header, retrying throttled
+    /// responses, and deserialize the JSON body into `T`.
+    fn get_json<T: DeserializeOwned>(&self, url: &str) -> io::Result<T> {
         let mut attempt = 1;
         let resp = loop {
             let resp = self
@@ -86,10 +232,8 @@ impl ImdsClient {
         if !status.is_success() {
             return Err(io::Error::other(format!("status {status}")));
         }
-        let v = resp
-            .json::<serde_json::Value>()
-            .map_err(|e| io::Error::other(format!("json error: {e}")))?;
-        Ok(v)
+        resp.json::<T>()
+            .map_err(|e| io::Error::other(format!("json error: {e}")))
     }
 
     /// GET a URL with the IMDS `Metadata: true` header and return the response
@@ -119,23 +263,19 @@ impl ImdsClient {
     /// it to [`maa_base_url_for_region`](crate::endpoint::maa_base_url_for_region).
     pub fn get_region(&self) -> io::Result<String> {
         const LOCATION_ENDPOINT: &str = "http://169.254.169.254/metadata/instance/compute/location?api-version=2021-01-01&format=text";
-        let region = self.get_text(LOCATION_ENDPOINT)?.trim().to_string();
-        if region.is_empty() {
-            return Err(io::Error::other("IMDS returned empty region"));
-        }
-        Ok(region)
+        region_from_text(&self.get_text(LOCATION_ENDPOINT)?)
     }
 
     /// Fetch the AMD SEV-SNP VCEK certificate chain from Azure THIM / IMDS.
+    ///
+    /// Returns the PEM VCEK leaf followed by the ASK/ARK chain. A missing or
+    /// non-string `vcekCert` / `certificateChain` contributes an empty string,
+    /// so the result may be empty or partial.
     pub fn get_vcek_chain(&self) -> io::Result<Vec<u8>> {
         const THIM_ENDPOINT: &str = "http://169.254.169.254/metadata/THIM/amd/certification";
-        let v = self.get_json(THIM_ENDPOINT)?;
-        let vcek = v.get("vcekCert").and_then(|x| x.as_str()).unwrap_or("");
-        let chain = v
-            .get("certificateChain")
-            .and_then(|x| x.as_str())
-            .unwrap_or("");
-        Ok(format!("{vcek}{chain}").into_bytes())
+        Ok(self
+            .get_json::<ThimAmdCertification>(THIM_ENDPOINT)?
+            .into_pem_chain())
     }
 
     /// Fetch a TDX TD Quote from IMDS for the given TDX report bytes.
@@ -167,112 +307,66 @@ impl ImdsClient {
     /// shrink stack frames, and keeping everything in a single function caused
     /// stack overflows on Windows test threads.
     fn fetch_td_quote_http(&self, rep: &[u8]) -> io::Result<Vec<u8>> {
-        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-        use base64::Engine;
-        const TDQUOTE_ENDPOINT: &str = "http://169.254.169.254/acc/tdquote";
-
-        // First attempt: standard base64 with padding
-        let std_b64 = STANDARD.encode(rep);
-        let body_std = serde_json::json!({"report": std_b64});
-        let mut attempt = 1;
-        let (status_std, text_std) = loop {
-            let resp_std = self
-                .http
-                .post(TDQUOTE_ENDPOINT)
-                .header("Metadata", "true")
-                .json(&body_std)
-                .send()
-                .map_err(|e| io::Error::other(format!("tdquote http (std b64) error: {e}")))?;
-            let status = resp_std.status();
-            let retry_after = resp_std
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .cloned();
-            let text = resp_std.text().unwrap_or_default();
-            if !is_throttled(status, &text) || attempt >= THROTTLE_MAX_ATTEMPTS {
-                break (status, text);
-            }
-            std::thread::sleep(throttle_delay(attempt, retry_after.as_ref()));
-            attempt += 1;
-        };
+        let (status_std, text_std, attempts) = self.post_tdquote(rep, ReportEncoding::Standard)?;
         if status_std.is_success() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text_std) {
-                if let Some(quote_enc) = v.get("quote").and_then(|x| x.as_str()) {
-                    if let Ok(bytes) = STANDARD.decode(quote_enc.as_bytes()) {
-                        return Ok(bytes);
-                    }
-                    if let Ok(bytes) = URL_SAFE_NO_PAD.decode(quote_enc.as_bytes()) {
-                        return Ok(bytes);
-                    }
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unable to base64 decode returned quote",
-                    ));
-                }
-            }
-            return Err(io::Error::other(format!(
-                "tdquote success status but missing/invalid JSON: {text_std}"
-            )));
+            return tdquote_from_success_body(&text_std, ReportEncoding::Standard);
         }
 
         // Still throttled: a URL-safe re-POST would only consume another rate-limit slot.
         if is_throttled(status_std, &text_std) {
             return Err(io::Error::other(format!(
-                "tdquote throttled (status {status_std}) after {attempt} attempts: {text_std}"
+                "tdquote throttled (status {status_std}) after {attempts} attempts: {text_std}"
             )));
         }
 
-        // Fallback attempt: URL safe no pad (some older docs/examples)
-        let url_b64 = URL_SAFE_NO_PAD.encode(rep);
-        let body_url = serde_json::json!({"report": url_b64});
-        let mut attempt = 1;
-        let (status_url, text_url) = loop {
-            let resp_url = self
-                .http
-                .post(TDQUOTE_ENDPOINT)
-                .header("Metadata", "true")
-                .json(&body_url)
-                .send()
-                .map_err(|e| io::Error::other(format!("tdquote http (url b64) error: {e}")))?;
-            let status = resp_url.status();
-            let retry_after = resp_url
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .cloned();
-            let text = resp_url.text().unwrap_or_default();
-            if !is_throttled(status, &text) || attempt >= THROTTLE_MAX_ATTEMPTS {
-                break (status, text);
-            }
-            std::thread::sleep(throttle_delay(attempt, retry_after.as_ref()));
-            attempt += 1;
-        };
+        let (status_url, text_url, attempts) = self.post_tdquote(rep, ReportEncoding::UrlSafe)?;
         if status_url.is_success() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text_url) {
-                if let Some(quote_enc) = v.get("quote").and_then(|x| x.as_str()) {
-                    if let Ok(bytes) = STANDARD.decode(quote_enc.as_bytes()) {
-                        return Ok(bytes);
-                    }
-                    if let Ok(bytes) = URL_SAFE_NO_PAD.decode(quote_enc.as_bytes()) {
-                        return Ok(bytes);
-                    }
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unable to base64 decode returned quote (fallback)",
-                    ));
-                }
-            }
-            return Err(io::Error::other(format!(
-                "tdquote fallback success status but missing/invalid JSON: {text_url}"
-            )));
+            return tdquote_from_success_body(&text_url, ReportEncoding::UrlSafe);
         }
 
         if is_throttled(status_url, &text_url) {
             return Err(io::Error::other(format!(
-                "tdquote fallback throttled (status {status_url}) after {attempt} attempts: {text_url}"
+                "tdquote fallback throttled (status {status_url}) after {attempts} attempts: {text_url}"
             )));
         }
 
         Err(io::Error::other(format!("tdquote failed (std status {status_std}, fallback status {status_url}) std_body='{text_std}' fallback_body='{text_url}'")))
+    }
+
+    /// POST the report to the IMDS `/acc/tdquote` endpoint using `encoding`,
+    /// retrying throttled responses up to [`THROTTLE_MAX_ATTEMPTS`] times.
+    ///
+    /// Returns the final status, response body, and number of attempts made.
+    fn post_tdquote(
+        &self,
+        report: &[u8],
+        encoding: ReportEncoding,
+    ) -> io::Result<(reqwest::StatusCode, String, u32)> {
+        const TDQUOTE_ENDPOINT: &str = "http://169.254.169.254/acc/tdquote";
+        let body = serde_json::json!({"report": encoding.encode(report)});
+        let mut attempt = 1;
+        loop {
+            let resp = self
+                .http
+                .post(TDQUOTE_ENDPOINT)
+                .header("Metadata", "true")
+                .json(&body)
+                .send()
+                .map_err(|e| {
+                    io::Error::other(format!(
+                        "tdquote http ({}) error: {e}",
+                        encoding.transport_label()
+                    ))
+                })?;
+            let status = resp.status();
+            let retry_after = resp.headers().get(reqwest::header::RETRY_AFTER).cloned();
+            let text = resp.text().unwrap_or_default();
+            if !is_throttled(status, &text) || attempt >= THROTTLE_MAX_ATTEMPTS {
+                return Ok((status, text, attempt));
+            }
+            std::thread::sleep(throttle_delay(attempt, retry_after.as_ref()));
+            attempt += 1;
+        }
     }
 }
 
@@ -408,6 +502,13 @@ mod tests {
     }
 
     #[test]
+    fn tdquote_standard_success_skips_fallback() {
+        let (result, requests) = tdquote_with_responses(vec![(200, r#"{"quote":"AQID"}"#)]);
+        assert_eq!(result.unwrap(), [1, 2, 3]);
+        assert_eq!(requests.len(), 1);
+    }
+
+    #[test]
     fn tdquote_fallback_retries_throttling_then_succeeds() {
         for throttle in [(429, "throttled"), (403, "RequestRateLimitExceeded")] {
             let (result, requests) = tdquote_with_responses(vec![
@@ -477,13 +578,15 @@ mod tests {
         );
     }
 
-    // Helper: standalone replacement for ImdsClient::get_json that returns
-    // a successful vcekCert + certificateChain response.
-    fn fake_get_json_vcek_happy(_self: &ImdsClient, _url: &str) -> io::Result<serde_json::Value> {
-        Ok(serde_json::json!({
-            "vcekCert": "-----BEGIN CERT-----\nfake-vcek\n-----END CERT-----\n",
-            "certificateChain": "-----BEGIN CERT-----\nfake-chain\n-----END CERT-----\n"
-        }))
+    // Helper: standalone replacement for ImdsClient::get_json::<ThimAmdCertification>.
+    fn fake_get_json_vcek_happy(
+        _self: &ImdsClient,
+        _url: &str,
+    ) -> io::Result<ThimAmdCertification> {
+        Ok(ThimAmdCertification {
+            vcek_cert: "-----BEGIN CERT-----\nfake-vcek\n-----END CERT-----\n".into(),
+            certificate_chain: "-----BEGIN CERT-----\nfake-chain\n-----END CERT-----\n".into(),
+        })
     }
 
     #[test]
@@ -492,7 +595,9 @@ mod tests {
         let mut injector = InjectorPP::new();
         unsafe {
             injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_json))
+                .when_called_unchecked(injectorpp::func_unchecked!(
+                    ImdsClient::get_json::<ThimAmdCertification>
+                ))
                 .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_get_json_vcek_happy));
         }
         let client = ImdsClient::new();
@@ -502,75 +607,81 @@ mod tests {
         assert_eq!(result, expected);
     }
 
-    fn fake_get_json_missing_fields(
-        _self: &ImdsClient,
-        _url: &str,
-    ) -> io::Result<serde_json::Value> {
-        // Response has no vcekCert or certificateChain fields
-        Ok(serde_json::json!({"status": "ok"}))
+    #[test]
+    fn thim_amd_certification_treats_missing_fields_as_empty() {
+        let cases = [
+            (
+                r#"{"vcekCert":"V","tcbm":"DB18000000000004","certificateChain":"C"}"#,
+                "VC",
+            ),
+            (r#"{"vcekCert":"only-vcek"}"#, "only-vcek"),
+            (r#"{"certificateChain":"only-chain"}"#, "only-chain"),
+            (r#"{"vcekCert":1,"certificateChain":null}"#, ""),
+            (r#"{"status":"ok"}"#, ""),
+            (r#"["V","C"]"#, ""),
+            ("null", ""),
+        ];
+        for (body, expected) in cases {
+            let parsed: ThimAmdCertification = serde_json::from_str(body).unwrap();
+            assert_eq!(parsed.into_pem_chain(), expected.as_bytes(), "{body}");
+        }
+        assert!(serde_json::from_str::<ThimAmdCertification>("not json").is_err());
     }
 
     #[test]
-    fn get_vcek_chain_missing_fields_returns_empty() {
-        let _guard = inject_guard();
-        let mut injector = InjectorPP::new();
-        unsafe {
-            injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_json))
-                .will_execute_raw_unchecked(injectorpp::func_unchecked!(
-                    fake_get_json_missing_fields
-                ));
+    fn region_from_text_trims_and_rejects_empty() {
+        assert_eq!(region_from_text("  eastus\n").unwrap(), "eastus");
+        assert_eq!(region_from_text("westus2").unwrap(), "westus2");
+        for empty in ["", "   \n", "\t"] {
+            let err = region_from_text(empty).unwrap_err();
+            assert!(err.to_string().contains("empty region"), "{err}");
         }
-        let client = ImdsClient::new();
-        let result = client.get_vcek_chain().unwrap();
-        // Both fields default to "" so the result is empty
-        assert!(result.is_empty());
-    }
-
-    fn fake_get_json_error(_self: &ImdsClient, _url: &str) -> io::Result<serde_json::Value> {
-        Err(io::Error::other("network unreachable"))
     }
 
     #[test]
-    fn get_vcek_chain_error_propagates() {
-        let _guard = inject_guard();
-        let mut injector = InjectorPP::new();
-        unsafe {
-            injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_json))
-                .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_get_json_error));
+    fn tdquote_response_parse_and_decode() {
+        use TdQuoteBodyError::{MissingQuote, Undecodable};
+        let cases: [(&str, Result<Vec<u8>, TdQuoteBodyError>); 7] = [
+            (r#"{"quote":"AQID"}"#, Ok(vec![1, 2, 3])),
+            // URL-safe, unpadded: '-' and '_' are invalid in standard base64.
+            (r#"{"quote":"-_8"}"#, Ok(vec![0xfb, 0xff])),
+            (r#"{"quote":"!!!"}"#, Err(Undecodable)),
+            (r#"{"quote":123}"#, Err(MissingQuote)),
+            (r#"{"other":"AQID"}"#, Err(MissingQuote)),
+            ("not json", Err(MissingQuote)),
+            ("", Err(MissingQuote)),
+        ];
+        for (body, expected) in cases {
+            let actual = TdQuoteResponse::parse(body).and_then(|r| r.decode());
+            assert_eq!(actual, expected, "{body}");
         }
-        let client = ImdsClient::new();
-        let err = client.get_vcek_chain().unwrap_err();
-        assert!(
-            err.to_string().contains("network unreachable"),
-            "expected propagated error: {err}"
+    }
+
+    #[test]
+    fn tdquote_from_success_body_preserves_error_wording() {
+        use ReportEncoding::{Standard, UrlSafe};
+        let err = tdquote_from_success_body(r#"{"quote":"!!!"}"#, Standard).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), "unable to base64 decode returned quote");
+
+        let err = tdquote_from_success_body(r#"{"quote":"!!!"}"#, UrlSafe).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            err.to_string(),
+            "unable to base64 decode returned quote (fallback)"
         );
-    }
 
-    fn fake_get_json_partial_fields(
-        _self: &ImdsClient,
-        _url: &str,
-    ) -> io::Result<serde_json::Value> {
-        // Only vcekCert present, no certificateChain
-        Ok(serde_json::json!({"vcekCert": "only-vcek"}))
-    }
+        let err = tdquote_from_success_body("oops", Standard).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "tdquote success status but missing/invalid JSON: oops"
+        );
 
-    #[test]
-    fn get_vcek_chain_partial_fields() {
-        let _guard = inject_guard();
-        let mut injector = InjectorPP::new();
-        unsafe {
-            injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_json))
-                .will_execute_raw_unchecked(injectorpp::func_unchecked!(
-                    fake_get_json_partial_fields
-                ));
-        }
-        let client = ImdsClient::new();
-        let result = client.get_vcek_chain().unwrap();
-        // certificateChain defaults to ""
-        assert_eq!(result, b"only-vcek");
+        let err = tdquote_from_success_body("oops", UrlSafe).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "tdquote fallback success status but missing/invalid JSON: oops"
+        );
     }
 
     // ---- get_region: mock the private get_text helper ----------------------
@@ -591,50 +702,5 @@ mod tests {
         }
         let client = ImdsClient::new();
         assert_eq!(client.get_region().unwrap(), "eastus");
-    }
-
-    fn fake_get_text_empty(_self: &ImdsClient, _url: &str) -> io::Result<String> {
-        Ok("   \n".to_string())
-    }
-
-    #[test]
-    fn get_region_empty_body_errors() {
-        let _guard = inject_guard();
-        let mut injector = InjectorPP::new();
-        unsafe {
-            injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_text))
-                .will_execute_raw_unchecked(injectorpp::func_unchecked!(fake_get_text_empty));
-        }
-        let client = ImdsClient::new();
-        let err = client.get_region().unwrap_err();
-        assert!(
-            err.to_string().contains("empty region"),
-            "expected empty-region error: {err}"
-        );
-    }
-
-    fn fake_get_text_status_error(_self: &ImdsClient, _url: &str) -> io::Result<String> {
-        // Simulates the non-2xx branch inside get_text.
-        Err(io::Error::other("status 404 Not Found"))
-    }
-
-    #[test]
-    fn get_region_non_success_status_propagates() {
-        let _guard = inject_guard();
-        let mut injector = InjectorPP::new();
-        unsafe {
-            injector
-                .when_called_unchecked(injectorpp::func_unchecked!(ImdsClient::get_text))
-                .will_execute_raw_unchecked(injectorpp::func_unchecked!(
-                    fake_get_text_status_error
-                ));
-        }
-        let client = ImdsClient::new();
-        let err = client.get_region().unwrap_err();
-        assert!(
-            err.to_string().contains("status 404"),
-            "expected propagated status error: {err}"
-        );
     }
 }

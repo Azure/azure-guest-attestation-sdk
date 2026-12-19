@@ -338,7 +338,7 @@ unit tests or injectorpp mocking:
 |----------|--------|
 | `Tpm::open()` | Needs `/dev/tpmrm0` or Windows TBS |
 | `AttestationClient::attest_guest()` / `attest_platform()` | Needs `Tpm` instance (private inner) |
-| `ImdsClient` HTTP body parsing | `reqwest::Response` has no public constructor |
+| `ImdsClient` against real IMDS | Endpoints are fixed to `169.254.169.254`. Response interpretation (`TdQuoteResponse`, `ThimAmdCertification`, `region_from_text`) is unit-tested as pure types/functions, and the TD Quote retry/fallback flow is tested offline via a local proxy (`tdquote_with_responses` in `imds.rs`). |
 | `MaaProvider::attest_guest()` / `submit_tee_only()` | Creates `reqwest::Client` internally |
 | Windows `#[cfg]` blocks on Linux CI | Structurally unreachable |
 
