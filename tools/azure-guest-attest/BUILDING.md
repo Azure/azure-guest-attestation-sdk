@@ -4,9 +4,37 @@ Run the following commands from the repository root.
 
 ## Standard Build
 
-```powershell
+```sh
 cargo build --locked --release -p azure-guest-attest
 ```
+
+## Linux
+
+The standard build uses the host target and the default `rustcrypto` backend.
+On a GNU Linux host this is not the static release binary. Check the build
+without opening a TPM:
+
+```sh
+./target/release/azure-guest-attest --version
+```
+
+### Static x86-64 release build (musl)
+
+The [CLI release workflow](../../.github/workflows/release-cli.yml) uses
+`x86_64-unknown-linux-musl` with the default Cargo features. Install the x86-64
+musl build tools (`musl-tools` on Debian/Ubuntu), then run:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --locked --release -p azure-guest-attest --target x86_64-unknown-linux-musl
+./target/x86_64-unknown-linux-musl/release/azure-guest-attest --version
+```
+
+Use `readelf -l -d` on the musl binary to check that it has no `INTERP`
+program header or `NEEDED` entries. No `static` feature or global linker flags
+are needed. The `native` and `symcrypt` backends are not the release
+configuration described here. Output paths assume Cargo's default target
+directory.
 
 ## Static CRT Build (Windows MSVC)
 
@@ -45,6 +73,8 @@ is independent of that feature selection.
 take precedence over the workspace rustflags. Unset them to use the workspace
 configuration, or include `-Ctarget-feature=+crt-static` alongside any other
 flags you need.
+To opt out of static CRT linking, supply `-Ctarget-feature=-crt-static`
+instead. Use only one of these flags for the desired linkage.
 
 The workspace's static CRT configuration only applies to MSVC targets, not
 GNU/MinGW. There is no build script that automatically adds `-static` or
