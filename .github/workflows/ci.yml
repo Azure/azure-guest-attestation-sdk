@@ -186,8 +186,13 @@ jobs:
       - run: cargo run -p azure-guest-local-verify --no-default-features --features symcrypt -- tdx crates/azure-guest-attestation-sdk/src/verify/testdata/tdx_v5_servicetd_quote.bin --json
       - name: Install reference-TPM prerequisites (Windows)
         if: runner.os == 'Windows'
-        run: choco install strawberryperl --no-progress -y
-      - uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
+        shell: pwsh
+        run: |
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip'
+          if (!(Test-Path (Join-Path $sevenZip '7z.exe'))) { throw '7-Zip is required to extract nextest' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $sevenZip
+          choco install strawberryperl --no-progress -y
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
       - name: SymCrypt reference-TPM integration
@@ -333,12 +338,17 @@ jobs:
 
       # Perl is pre-installed on GitHub runners, but ensure Strawberry Perl
       # is available on Windows for the vendored OpenSSL build.
-      - name: Install Strawberry Perl (Windows)
+      - name: Install reference-TPM prerequisites (Windows)
         if: runner.os == 'Windows'
-        run: choco install strawberryperl --no-progress -y
+        shell: pwsh
+        run: |
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip'
+          if (!(Test-Path (Join-Path $sevenZip '7z.exe'))) { throw '7-Zip is required to extract nextest' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $sevenZip
+          choco install strawberryperl --no-progress -y
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
 
