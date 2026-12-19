@@ -398,6 +398,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov
       - name: Run tests and check coverage threshold
         env:
           RUSTFLAGS: --cfg vtpm_tests
