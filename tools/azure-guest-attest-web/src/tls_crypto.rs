@@ -5,8 +5,8 @@ use std::io;
 #[cfg(any(not(feature = "symcrypt"), test))]
 use std::sync::Arc;
 
-pub(crate) fn server_builder(
-) -> io::Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>> {
+pub(crate) fn server_builder()
+-> io::Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>> {
     #[cfg(feature = "symcrypt")]
     let provider = rustls_symcrypt::default_symcrypt_provider_arc();
     #[cfg(not(feature = "symcrypt"))]
@@ -25,7 +25,7 @@ pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
 
 #[cfg(feature = "symcrypt")]
 pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use symcrypt::ecc::{CurveType, EcKey, EcKeyUsage};
     let signer = SymCryptSigner::new(
         EcKey::generate_key_pair(CurveType::NistP256, EcKeyUsage::EcDsa)
@@ -124,7 +124,7 @@ impl rcgen::RemoteKeyPair for SymCryptSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
     use std::io::{Cursor, Read, Write};
 
     #[test]

@@ -71,7 +71,7 @@ pub(crate) fn aes_gcm_decrypt(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> io::Result<Vec<u8>> {
-    use aes_gcm::{aead::Aead, aead::KeyInit, Aes128Gcm, Aes256Gcm, Nonce};
+    use aes_gcm::{Aes128Gcm, Aes256Gcm, Nonce, aead::Aead, aead::KeyInit};
     let mut ct_and_tag = Vec::with_capacity(ciphertext.len() + tag.len());
     ct_and_tag.extend_from_slice(ciphertext);
     ct_and_tag.extend_from_slice(tag);
@@ -91,7 +91,7 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     };
     result.map_err(|e| io::Error::other(format!("aes-gcm decrypt: {e}")))
@@ -137,7 +137,7 @@ pub(crate) fn aes_gcm_decrypt(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> io::Result<Vec<u8>> {
-    use openssl::symm::{decrypt_aead, Cipher};
+    use openssl::symm::{Cipher, decrypt_aead};
     let cipher = match key.len() {
         16 => Cipher::aes_128_gcm(),
         32 => Cipher::aes_256_gcm(),
@@ -145,7 +145,7 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     };
     decrypt_aead(cipher, key, Some(nonce), aad, ciphertext, tag)
@@ -169,7 +169,7 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     }
     windows_cng::aes_gcm_decrypt(key, nonce, aad, ciphertext, tag)
@@ -179,10 +179,10 @@ pub(crate) fn aes_gcm_decrypt(
 mod windows_cng {
     use std::io;
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDestroyKey, BCryptGenerateSymmetricKey,
-        BCryptOpenAlgorithmProvider, BCryptSetProperty, BCRYPT_AES_ALGORITHM, BCRYPT_ALG_HANDLE,
-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
-        BCRYPT_CHAINING_MODE, BCRYPT_CHAIN_MODE_GCM, BCRYPT_KEY_HANDLE,
+        BCRYPT_AES_ALGORITHM, BCRYPT_ALG_HANDLE, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO,
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION, BCRYPT_CHAIN_MODE_GCM, BCRYPT_CHAINING_MODE,
+        BCRYPT_KEY_HANDLE, BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDestroyKey,
+        BCryptGenerateSymmetricKey, BCryptOpenAlgorithmProvider, BCryptSetProperty,
     };
 
     /// Owned CNG algorithm provider; closed on drop.

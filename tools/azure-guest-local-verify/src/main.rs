@@ -127,11 +127,7 @@ mod imp {
 
         let passed = result.is_ok();
         emit(cli.json, tee, &result);
-        if passed {
-            Ok(())
-        } else {
-            exit(2)
-        }
+        if passed { Ok(()) } else { exit(2) }
     }
 
     fn emit(json: bool, tee: &str, result: &Result<Report, std::io::Error>) {
@@ -196,7 +192,9 @@ mod imp {
         if tee == "snp" {
             println!("  verification_scope: structure_signature_chain_and_vcek_binding");
             println!("  policy_checked: false; CRL and CPUID stepping equivalence: not checked");
-            println!("  REPORTDATA, measurement, TCB minimums and migration authorization require caller policy.");
+            println!(
+                "  REPORTDATA, measurement, TCB minimums and migration authorization require caller policy."
+            );
         }
         match result {
             Ok(rep) => {

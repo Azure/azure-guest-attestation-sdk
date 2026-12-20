@@ -27,8 +27,8 @@ use azure_tpm::types::TpmaNvBits;
 use azure_tpm::types::TpmtRsaDecryptScheme;
 use azure_tpm::types::TpmtSignature;
 use azure_tpm::types::{
-    ecc_unrestricted_signing_public, rsa_restricted_signing_public,
-    rsa_unrestricted_sign_decrypt_public_with_policy, Hierarchy, ALG_SHA256,
+    ALG_SHA256, Hierarchy, ecc_unrestricted_signing_public, rsa_restricted_signing_public,
+    rsa_unrestricted_sign_decrypt_public_with_policy,
 };
 
 use crate::report::CvmAttestationReport;
@@ -289,7 +289,7 @@ pub fn get_user_data_nv(tpm: &Tpm) -> io::Result<Option<Vec<u8>>> {
                     return Err(io::Error::new(
                         e.kind(),
                         format!("failed to read user data NV index: {e}"),
-                    ))
+                    ));
                 }
             };
             let meaningful_len = raw
@@ -791,7 +791,7 @@ mod tests {
             use crate::tpm::types::{Tpm2bPublic, TpmUnmarshal, TpmtRsaDecryptScheme};
             use azure_tpm_testkit::reference_tpm;
             use num_bigint::BigUint;
-            use rand::{rngs::StdRng, RngCore, SeedableRng};
+            use rand::{RngCore, SeedableRng, rngs::StdRng};
 
             let tpm = match reference_tpm() {
                 Ok(t) => t,
@@ -873,7 +873,7 @@ mod tests {
             use crate::tpm::types::{Tpm2bPublic, TpmUnmarshal, TpmtRsaDecryptScheme};
             use azure_tpm_testkit::reference_tpm;
             use num_bigint::BigUint;
-            use rand::{rngs::StdRng, RngCore, SeedableRng};
+            use rand::{RngCore, SeedableRng, rngs::StdRng};
 
             let tpm = match reference_tpm() {
                 Ok(t) => t,

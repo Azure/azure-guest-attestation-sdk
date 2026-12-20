@@ -6,7 +6,7 @@
 //! Requires access to a platform TPM device (`/dev/tpmrm0` on Linux,
 //! TBS on Windows).  Run with `--help` for usage.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use azure_tpm::event_log;
 use azure_tpm::types::{Hierarchy, NvPublic, PcrAlgorithm, TpmaNvBits};
 use azure_tpm::{Tpm, TpmCommandExt};

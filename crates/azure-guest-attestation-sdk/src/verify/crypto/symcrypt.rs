@@ -3,11 +3,11 @@
 
 //! SymCrypt signatures and WebPKI path building against caller-supplied roots.
 
-use super::{other, DigestAlg};
-use der::{asn1::AnyRef, Decode, Reader, SliceReader};
+use super::{DigestAlg, other};
+use der::{Decode, Reader, SliceReader, asn1::AnyRef};
 use rustls::pki_types::{
-    alg_id, pem::PemObject, AlgorithmIdentifier, CertificateDer, InvalidSignature,
-    SignatureVerificationAlgorithm, UnixTime,
+    AlgorithmIdentifier, CertificateDer, InvalidSignature, SignatureVerificationAlgorithm,
+    UnixTime, alg_id, pem::PemObject,
 };
 use std::{io, sync::OnceLock};
 use symcrypt::ecc::{CurveType, EcKey, EcKeyUsage};
@@ -124,7 +124,7 @@ pub(crate) fn ecdsa_verify_raw(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "unsupported EC curve",
-            ))
+            ));
         }
     };
     let point = spki.subject_public_key.data.as_ref();
@@ -660,9 +660,11 @@ mod tests {
         for offset in [27, 57, AMD_PSS_SHA384.len() - 6, AMD_PSS_SHA384.len() - 1] {
             let mut altered = AMD_PSS_SHA384.to_vec();
             altered[offset] ^= 1;
-            assert!(algorithms
-                .iter()
-                .all(|alg| alg.signature_alg_id().as_ref() != altered));
+            assert!(
+                algorithms
+                    .iter()
+                    .all(|alg| alg.signature_alg_id().as_ref() != altered)
+            );
         }
         assert!(adapter.verify_signature(&[], b"message", &[]).is_err());
     }

@@ -1,3 +1,6 @@
 # Only stable rustfmt options: CI formats with the pinned stable toolchain.
 # Everything not listed here uses rustfmt defaults.
 newline_style = "Unix"
+use_field_init_shorthand = true
+# Format with the 2024 style regardless of each crate's language edition.
+style_edition = "2024"

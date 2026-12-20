@@ -24,7 +24,7 @@ pub mod provider;
 // Re-export commonly used items at this module level for convenience.
 pub use imds::ImdsClient;
 pub use provider::{
-    submit_tee_only, submit_to_provider, AttestationProvider, LoopbackProvider, MaaProvider,
+    AttestationProvider, LoopbackProvider, MaaProvider, submit_tee_only, submit_to_provider,
 };
 
 use base64::Engine;
@@ -451,7 +451,7 @@ pub fn build_tee_only_payload_from_evidence(
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported report type for tee-only attestation: {rtype:?}"
-            )))
+            )));
         }
     };
     let payload = serde_json::json!({
@@ -500,7 +500,7 @@ pub fn build_tee_only_payload(
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported report type for tee-only attestation: {rtype:?}"
-            )))
+            )));
         }
     };
     let payload = serde_json::json!({
@@ -574,7 +574,7 @@ pub fn collect_tcg_logs(os: &OsInfo) -> Vec<u8> {
 #[cfg(target_os = "windows")]
 fn read_windows_wbcl() -> Vec<u8> {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Control\IntegrityServices";
     let key_wide: Vec<u16> = KEY_PATH.encode_utf16().chain([0]).collect();

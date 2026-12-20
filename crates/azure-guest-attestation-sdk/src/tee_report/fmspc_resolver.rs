@@ -284,8 +284,10 @@ mod tests {
         );
         assert!(resp.tcb_info.get("tdxModuleIdentities").is_some());
         let chain = resp.issuer_chain.expect("issuer chain header");
-        assert!(chain
-            .windows(27)
-            .any(|w| w == b"-----BEGIN CERTIFICATE-----"));
+        assert!(
+            chain
+                .windows(27)
+                .any(|w| w == b"-----BEGIN CERTIFICATE-----")
+        );
     }
 }

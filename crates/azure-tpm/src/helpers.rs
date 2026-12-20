@@ -7,11 +7,11 @@
 )]
 
 use crate::error::TpmError;
-use crate::types::TpmCommandCode;
-use crate::types::TpmMarshal;
 use crate::types::TPM_RS_PW;
 use crate::types::TPM_ST_NO_SESSIONS;
 use crate::types::TPM_ST_SESSIONS;
+use crate::types::TpmCommandCode;
+use crate::types::TpmMarshal;
 use std::io;
 
 pub fn build_header_no_sessions(code: TpmCommandCode, out: &mut Vec<u8>) {
@@ -212,10 +212,10 @@ fn decode_tpm_rc(rc: u32) -> String {
 
     // Format bit (bit 7)
     let is_format1 = (rc & 0x80) != 0; // TPM_RC_FMT1
-                                       // Parameter / session / handle indicator bits
+    // Parameter / session / handle indicator bits
     let is_session = (rc & 0x800) != 0; // TPM_RC_S (bit 11)
     let is_handle = (rc & 0x100) != 0; // TPM_RC_H (bit 8)
-                                       // If format1 and neither session nor handle bits set => parameter code
+    // If format1 and neither session nor handle bits set => parameter code
     let is_parameter = is_format1 && !is_session && !is_handle;
     let index = if is_format1 {
         ((rc >> 8) & 0x7) as u8
@@ -315,7 +315,7 @@ pub fn hex_fmt(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::error::TpmError;
-    use crate::types::{TpmCommandCode, TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS};
+    use crate::types::{TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS, TpmCommandCode};
 
     // -----------------------------------------------------------------------
     // hex_fmt tests

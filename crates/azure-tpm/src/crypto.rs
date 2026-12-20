@@ -116,8 +116,8 @@ pub(crate) fn sha1_concat(parts: &[&[u8]]) -> Vec<u8> {
 #[cfg(all(feature = "native", target_os = "windows"))]
 mod windows_cng {
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptHash, BCryptOpenAlgorithmProvider,
-        BCRYPT_SHA1_ALGORITHM,
+        BCRYPT_SHA1_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptHash,
+        BCryptOpenAlgorithmProvider,
     };
 
     /// One-shot SHA-1 via CNG (BCrypt). BCrypt routes to the OS SymCrypt module.

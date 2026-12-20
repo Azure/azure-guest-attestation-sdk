@@ -29,15 +29,15 @@
 //! ```
 
 use crate::device::RawTpm;
+use crate::helpers::SessionEntry;
 use crate::helpers::build_command_custom_sessions;
 use crate::helpers::hex_fmt;
-use crate::helpers::SessionEntry;
 use crate::helpers::{
     build_command_no_sessions, build_command_pw_sessions, parse_tpm_rc_with_cmd,
     tpm_rc_from_io_error,
 };
-use crate::types::command_prelude::*;
 use crate::types::PcrAlgorithm;
+use crate::types::command_prelude::*;
 use std::io;
 
 /// TPM2_SE_POLICY — starts a policy session that authorizes actions
@@ -121,7 +121,7 @@ pub trait TpmCommandExt: RawTpm {
     fn flush_context(&self, handle: u32) -> io::Result<()>;
     /// Read PCR values for a specific hash algorithm.
     fn read_pcrs_for_alg(&self, alg: PcrAlgorithm, pcrs: &[u32])
-        -> io::Result<Vec<(u32, Vec<u8>)>>;
+    -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Read PCR values from the SHA-256 bank.
     fn read_pcrs_sha256(&self, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Compute a policy digest binding to the current values of the given PCRs.
@@ -1039,14 +1039,14 @@ fn nv_write_chunk(tpm: &impl RawTpm, nv_index: u32, chunk: &[u8], offset: u16) -
 mod tests {
     use super::*;
     use crate::device::Tpm;
-    use crate::types::rsa_restricted_signing_public;
-    use crate::types::rsa_unrestricted_sign_decrypt_public;
     use crate::types::Hierarchy;
-    use crate::types::TpmaNvBits;
     use crate::types::TPMA_NV_AUTHREAD;
     use crate::types::TPMA_NV_AUTHWRITE;
     use crate::types::TPMA_NV_OWNERREAD;
     use crate::types::TPMA_NV_OWNERWRITE;
+    use crate::types::TpmaNvBits;
+    use crate::types::rsa_restricted_signing_public;
+    use crate::types::rsa_unrestricted_sign_decrypt_public;
 
     // This test exercises the miss path for find_nv_index by probing an obviously
     // unused / undefined NV index. If the TPM returns RC 0x18B (undefined NV index),
@@ -1167,7 +1167,7 @@ mod tests {
     fn vtpm_nv_define_write_read_undefine_cycle_short() {
         let tpm = Tpm::open_reference_for_tests().expect("no reference TPM");
         const INDEX: u32 = 0x0150_0001; // same scratch as prior coverage test
-                                        // Best-effort cleanup if exists
+        // Best-effort cleanup if exists
         if let Ok(Some(_)) = tpm.find_nv_index(INDEX) {
             let _ = tpm.nv_undefine_space(INDEX);
         }
@@ -1208,7 +1208,7 @@ mod tests {
         let data = vec![0xABu8; 2048 + 100]; // > 2 chunks (1024 + 1024 + 100)
         {
             use crate::commands::TpmCommandExt;
-            use crate::types::{NvPublic, ALG_SHA256, TPMA_NV_AUTHREAD, TPMA_NV_AUTHWRITE};
+            use crate::types::{ALG_SHA256, NvPublic, TPMA_NV_AUTHREAD, TPMA_NV_AUTHWRITE};
             let public = NvPublic {
                 nv_index: NV_INDEX,
                 name_alg: ALG_SHA256,
@@ -2028,8 +2028,8 @@ mod validation_tests {
         let tpm = PanicTpm;
         // Build a valid-looking TPM2B_PRIVATE: size=2, data=[0xAA, 0xBB], then extra byte
         let blob_priv = vec![0x00, 0x02, 0xAA, 0xBB, 0xFF]; // 5 bytes, but TPM2B says 2 data bytes → 4 consumed, 1 trailing
-                                                            // Build a minimal valid TPM2B_PUBLIC blob (just enough to not be the error source)
-                                                            // We don't care about this blob because the private blob check comes first
+        // Build a minimal valid TPM2B_PUBLIC blob (just enough to not be the error source)
+        // We don't care about this blob because the private blob check comes first
         let blob_pub = vec![0x00, 0x01, 0xCC];
         let err = tpm
             .load(0x8100_0000, &[], &blob_priv, &blob_pub)

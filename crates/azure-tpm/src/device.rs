@@ -171,7 +171,7 @@ mod unix {
                     Ok(f) => {
                         return Ok(Tpm {
                             file: Mutex::new(f),
-                        })
+                        });
                     }
                     Err(e) => last_err = Some(e),
                 }
@@ -260,7 +260,9 @@ mod windows {
             if rc == 0x8028_400F {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    format!("TPM not found (TBS_E_TPM_NOT_FOUND) rc=0x{rc:08x}. System reports TPM present so this may indicate a TBS access restriction (service state, policy) or a virtualization layer issue."),
+                    format!(
+                        "TPM not found (TBS_E_TPM_NOT_FOUND) rc=0x{rc:08x}. System reports TPM present so this may indicate a TBS access restriction (service state, policy) or a virtualization layer issue."
+                    ),
                 ));
             }
             Err(io::Error::other(format!(

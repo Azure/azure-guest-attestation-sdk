@@ -13,8 +13,8 @@
 use super::crypto::{self, Cert, DigestAlg};
 use super::roots;
 use crate::tee_report::td_quote::{
-    parse_td_quote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
-    TD_QUOTE_HEADER_V4_SIZE, TD_QUOTE_HEADER_V5_SIZE,
+    TD_QUOTE_HEADER_V4_SIZE, TD_QUOTE_HEADER_V5_SIZE, TdQuoteBody, TdQuoteCertification,
+    TdQuoteEcdsaNestedCertification, parse_td_quote,
 };
 use std::io;
 
@@ -146,7 +146,7 @@ pub(crate) fn verify_td_quote_with_roots(
         _ => {
             return Err(io::Error::other(
                 "TD quote missing ECDSA certification data",
-            ))
+            ));
         }
     };
 
@@ -193,7 +193,7 @@ pub(crate) fn verify_td_quote_with_roots(
         TdQuoteBody::Unknown { body_type, .. } => {
             return Err(io::Error::other(format!(
                 "unsupported TD quote body type 0x{body_type:04x}"
-            )))
+            )));
         }
     };
     let measurements = TdxMeasurements {

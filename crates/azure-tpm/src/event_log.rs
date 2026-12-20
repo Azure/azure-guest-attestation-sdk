@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
 
 const SYSTEMD_EVENT_TYPE: u32 = 0x8000_00E0;
@@ -1101,7 +1101,7 @@ mod tests {
         data.push(0); // minor
         data.push(0); // errata
         data.push(2); // uintn_size
-                      // Algorithm count = 1
+        // Algorithm count = 1
         data.extend_from_slice(&1u32.to_le_bytes());
         // Algorithm: SHA256 (0x000B), size 32
         data.extend_from_slice(&0x000Bu16.to_le_bytes());

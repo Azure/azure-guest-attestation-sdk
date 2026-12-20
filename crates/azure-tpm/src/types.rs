@@ -3168,7 +3168,7 @@ pub fn parse_quote_attestation(attest_body: &[u8]) -> io::Result<ParsedQuoteAtte
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "clockInfo"));
     }
     c += 17; // skip
-             // firmwareVersion
+    // firmwareVersion
     if c + 8 > attest_body.len() {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
@@ -3384,9 +3384,8 @@ impl VerifySignatureResponse {
 
 pub mod command_prelude {
     pub use super::{
-        ecc_unrestricted_signing_public, ecc_unrestricted_signing_public_with_policy,
-        empty_sensitive_create, CertifyCommand, CertifyCommandHandles, CertifyCommandParameters,
-        CertifyResponse, CertifyResponseParameters, CreatePrimaryCommand,
+        ALG_ECC, ALG_ECDSA, ALG_SHA256, CertifyCommand, CertifyCommandHandles,
+        CertifyCommandParameters, CertifyResponse, CertifyResponseParameters, CreatePrimaryCommand,
         CreatePrimaryCommandHandles, CreatePrimaryCommandParameters, CreatePrimaryResponse,
         CreatePrimaryResponseHandles, CreatePrimaryResponseParameters, EccScheme,
         EvictControlCommand, EvictControlCommandHandles, EvictControlCommandParameters,
@@ -3417,15 +3416,15 @@ pub mod command_prelude {
         SignCommandParameters, SignResponse, SignResponseParameters, StartAuthSessionCommand,
         StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
         StartAuthSessionResponse, StartAuthSessionResponseHandles,
-        StartAuthSessionResponseParameters, SymDefObject, Tpm2bBytes, Tpm2bMaxNvBuffer,
-        Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicEcc, Tpm2bSensitiveData, TpmAlgId, TpmCommandCode,
-        TpmMarshal, TpmUnmarshal, TpmaNvBits, TpmsEccPoint, TpmsSignatureEcdsa, TpmtPublicEcc,
-        TpmtRsaDecryptScheme, TpmtSigScheme, TpmtSignature, TpmtTkHashcheck, TpmtTkVerified,
-        UnsealCommand, UnsealCommandHandles, UnsealCommandParameters, UnsealResponse,
-        UnsealResponseParameters, VerifySignatureCommand, VerifySignatureCommandHandles,
-        VerifySignatureCommandParameters, VerifySignatureResponse,
-        VerifySignatureResponseParameters, ALG_ECC, ALG_ECDSA, ALG_SHA256, TPM_ECC_NIST_P256,
-        TPM_ECC_NIST_P384,
+        StartAuthSessionResponseParameters, SymDefObject, TPM_ECC_NIST_P256, TPM_ECC_NIST_P384,
+        Tpm2bBytes, Tpm2bMaxNvBuffer, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicEcc,
+        Tpm2bSensitiveData, TpmAlgId, TpmCommandCode, TpmMarshal, TpmUnmarshal, TpmaNvBits,
+        TpmsEccPoint, TpmsSignatureEcdsa, TpmtPublicEcc, TpmtRsaDecryptScheme, TpmtSigScheme,
+        TpmtSignature, TpmtTkHashcheck, TpmtTkVerified, UnsealCommand, UnsealCommandHandles,
+        UnsealCommandParameters, UnsealResponse, UnsealResponseParameters, VerifySignatureCommand,
+        VerifySignatureCommandHandles, VerifySignatureCommandParameters, VerifySignatureResponse,
+        VerifySignatureResponseParameters, ecc_unrestricted_signing_public,
+        ecc_unrestricted_signing_public_with_policy, empty_sensitive_create,
     };
 }
 
@@ -3522,7 +3521,7 @@ mod tests {
         0x8018u16.marshal(&mut b);
         (0u16).marshal(&mut b); // qualifiedSigner
         (0u16).marshal(&mut b); // extraData
-                                // clockInfo: clock(u64)=0, resetCount(u32)=0, restartCount(u32)=0, safe(u8)=1
+        // clockInfo: clock(u64)=0, resetCount(u32)=0, restartCount(u32)=0, safe(u8)=1
         b.extend_from_slice(&[0; 8]);
         b.extend_from_slice(&[0; 4]);
         b.extend_from_slice(&[0; 4]);
@@ -3585,7 +3584,7 @@ mod tests {
         // Build synthetic PCR_Read response body (after header): updateCounter, selections, digests
         let mut body = Vec::new();
         42u32.marshal(&mut body); // update counter
-                                  // TPML_PCR_SELECTION with one selection for hash SHA256 selecting PCR0
+        // TPML_PCR_SELECTION with one selection for hash SHA256 selecting PCR0
         let mut sel = [0u8; 3];
         sel[0] = 1; // PCR 0
         PcrSelectionList(vec![PcrSelection {
@@ -3691,7 +3690,7 @@ mod tests {
         // Build the parameter area (excluding handle + paramSize) first so we can compute paramSize.
         let mut param_tail = Vec::new();
         pub_area.marshal(&mut param_tail); // TPM2B_PUBLIC
-                                           // creationData (empty TPM2B -> size=0)
+        // creationData (empty TPM2B -> size=0)
         (0u16).marshal(&mut param_tail);
         // creationHash (empty TPM2B)
         (0u16).marshal(&mut param_tail);
@@ -3699,7 +3698,7 @@ mod tests {
         0x8021u16.marshal(&mut param_tail);
         0u32.marshal(&mut param_tail);
         (0u16).marshal(&mut param_tail); // digest size 0
-                                         // name (empty TPM2B_NAME)
+        // name (empty TPM2B_NAME)
         (0u16).marshal(&mut param_tail);
         // qualifiedName (empty TPM2B_NAME)
         (0u16).marshal(&mut param_tail);
@@ -3749,7 +3748,7 @@ mod tests {
         let mut params = Vec::new();
         (attest_body.len() as u16).marshal(&mut params);
         params.extend_from_slice(&attest_body); // TPM2B_ATTEST
-                                                // Signature: RSASSA, hash=SHA256, size=4, data=deadbeef
+        // Signature: RSASSA, hash=SHA256, size=4, data=deadbeef
         0x0014u16.marshal(&mut params); // scheme RSASSA
         0x000Bu16.marshal(&mut params); // hash SHA256
         (4u16).marshal(&mut params); // sig size
@@ -4009,7 +4008,7 @@ mod tests {
             b.extend_from_slice(&[0; 4]); // restartCount
             b.push(1); // safe
             b.extend_from_slice(&[0; 8]); // firmware
-                                          // TPMS_NV_CERTIFY_INFO: indexName + offset + nvContents
+            // TPMS_NV_CERTIFY_INFO: indexName + offset + nvContents
             (4u16).marshal(&mut b); // indexName size
             b.extend_from_slice(&[0x00, 0x0B, 0xAA, 0xBB]); // fake name
             (0u16).marshal(&mut b); // offset
@@ -4020,7 +4019,7 @@ mod tests {
         let mut params = Vec::new();
         (attest_body.len() as u16).marshal(&mut params);
         params.extend_from_slice(&attest_body); // TPM2B_ATTEST
-                                                // Signature: RSASSA, hash=SHA256, size=4, data=cafebabe
+        // Signature: RSASSA, hash=SHA256, size=4, data=cafebabe
         0x0014u16.marshal(&mut params); // scheme RSASSA
         0x000Bu16.marshal(&mut params); // hash SHA256
         (4u16).marshal(&mut params); // sig size

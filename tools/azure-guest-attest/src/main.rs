@@ -9,14 +9,14 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use anyhow::Context;
 #[cfg(target_os = "windows")]
 use anyhow::bail;
-use anyhow::Context;
 
 // Import functions from their module paths (root no longer re-exports many helpers)
 use azure_guest_attestation_sdk::tee_report::td_quote::{
-    parse_td_quote_with_options, pretty_td_quote, ParsedTdQuote, TdQuoteBody, TdQuoteCertification,
-    TdQuoteEcdsaNestedCertification, TdQuotePckCertChain, TdQuoteSignatureMode,
+    ParsedTdQuote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
+    TdQuotePckCertChain, TdQuoteSignatureMode, parse_td_quote_with_options, pretty_td_quote,
 };
 use azure_guest_attestation_sdk::tpm::attestation::{get_ak_cert, get_ak_pub};
 use azure_guest_attestation_sdk::tpm::attestation::{
@@ -369,7 +369,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (reported not found). If PowerShell 'get-tpm' shows TpmPresent=True this indicates a TBS accessibility or policy issue. Suggestions:\n  * Run: get-service tbs (should be Running)\n  * Restart service: Stop-Service tbs; Start-Service tbs\n  * Run: tpmtool getdeviceinformation\n  * Check: tpm.msc status\n  * If VM: ensure vTPM attached (Gen2, security settings)\n  * Set AZURE_GUEST_ATTESTATION_LOG=guest_attest=trace and rerun for details")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (reported not found). If PowerShell 'get-tpm' shows TpmPresent=True this indicates a TBS accessibility or policy issue. Suggestions:\n  * Run: get-service tbs (should be Running)\n  * Restart service: Stop-Service tbs; Start-Service tbs\n  * Run: tpmtool getdeviceinformation\n  * Check: tpm.msc status\n  * If VM: ensure vTPM attached (Gen2, security settings)\n  * Set AZURE_GUEST_ATTESTATION_LOG=guest_attest=trace and rerun for details"
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -558,7 +561,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (not found). If 'get-tpm' reports present, see: azure-guest-attest diagnose, restart TBS service, check tpm.msc, and verify virtualization settings.")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (not found). If 'get-tpm' reports present, see: azure-guest-attest diagnose, restart TBS service, check tpm.msc, and verify virtualization settings."
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -624,7 +630,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (not found). Use 'azure-guest-attest diagnose' and system tools (get-tpm, tpmtool) to isolate policy/service issues.")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (not found). Use 'azure-guest-attest diagnose' and system tools (get-tpm, tpmtool) to isolate policy/service issues."
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -664,13 +673,22 @@ fn main() -> anyhow::Result<()> {
                     writer,
                     "  1. Run 'tpm.msc' -> Status should report 'The TPM is ready to use'"
                 )?;
-                writeln!(writer, "  2. Settings > Privacy & Security > Windows Security > Device Security -> Security processor details")?;
+                writeln!(
+                    writer,
+                    "  2. Settings > Privacy & Security > Windows Security > Device Security -> Security processor details"
+                )?;
                 writeln!(
                     writer,
                     "  3. Device Manager -> Security devices -> Trusted Platform Module"
                 )?;
-                writeln!(writer, "  4. If using a VM: ensure vTPM is attached and generation 2 VM with security features enabled")?;
-                writeln!(writer, "  5. WSL note: Access to host TPM may require /dev/tpm* passthrough (not automatic)")?;
+                writeln!(
+                    writer,
+                    "  4. If using a VM: ensure vTPM is attached and generation 2 VM with security features enabled"
+                )?;
+                writeln!(
+                    writer,
+                    "  5. WSL note: Access to host TPM may require /dev/tpm* passthrough (not automatic)"
+                )?;
             }
             if json {
                 writeln!(writer, "{}", serde_json::to_string_pretty(&result)?)?;
@@ -1016,7 +1034,7 @@ fn main() -> anyhow::Result<()> {
                             return Err(anyhow::anyhow!(
                                 "Failed to read TPM PCRs for {}: {err}",
                                 alg
-                            ))
+                            ));
                         }
                     };
                     let live_map: BTreeMap<u32, Vec<u8>> = live_values.into_iter().collect();
@@ -1144,7 +1162,10 @@ fn main() -> anyhow::Result<()> {
                                     azure_guest_attestation_sdk::endpoint::DEFAULT_COMMERCIAL_BASE_URL
                                         .to_string();
                                     if !json {
-                                        writeln!(writer, "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}")?;
+                                        writeln!(
+                                            writer,
+                                            "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}"
+                                        )?;
                                     }
                                     base
                                 }
@@ -1297,7 +1318,10 @@ fn main() -> anyhow::Result<()> {
                             azure_guest_attestation_sdk::endpoint::DEFAULT_COMMERCIAL_BASE_URL
                                 .to_string();
                         if !json {
-                            writeln!(writer, "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}")?;
+                            writeln!(
+                                writer,
+                                "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}"
+                            )?;
                         }
                         base
                     }
@@ -2036,7 +2060,7 @@ fn writer_is_terminal(writer: &dyn Write) -> bool {
 mod tests {
     use super::*;
     use azure_guest_attestation_sdk::tee_report::td_quote::{
-        parse_td_quote, TdQuoteBodyTdx10, TdQuoteBodyType, TdQuoteHeader, TD_QUOTE_BODY_V1_0_SIZE,
+        TD_QUOTE_BODY_V1_0_SIZE, TdQuoteBodyTdx10, TdQuoteBodyType, TdQuoteHeader, parse_td_quote,
     };
     use core::mem::size_of;
     use serde_json::json;

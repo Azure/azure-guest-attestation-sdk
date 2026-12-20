@@ -10,26 +10,25 @@
 //! `BCryptVerifySignature` wants `r ‖ s` at exactly the curve size, whereas
 //! OpenSSL's `BigNum` accepts any length — see [`fixed_width_be`].
 
-use super::{other, DigestAlg};
+use super::{DigestAlg, other};
 use base64::Engine as _;
 use core::ffi::c_void;
 use std::io;
 use std::ptr;
-use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::NTSTATUS;
 use windows_sys::Win32::Security::Cryptography::{
-    szOID_BASIC_CONSTRAINTS2, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
+    BCRYPT_ALG_HANDLE, BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALGORITHM,
+    BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_HASH_HANDLE, BCRYPT_KEY_HANDLE, BCRYPT_SHA256_ALGORITHM,
+    BCRYPT_SHA384_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
     BCryptDestroyKey, BCryptFinishHash, BCryptHashData, BCryptImportKeyPair,
-    BCryptOpenAlgorithmProvider, BCryptVerifySignature, CertCompareCertificateName,
-    CertCreateCertificateContext, CertFindExtension, CertFreeCertificateContext,
-    CertVerifyTimeValidity, CryptDecodeObjectEx, CryptImportPublicKeyInfoEx2,
-    CryptVerifyCertificateSignatureEx, BCRYPT_ALG_HANDLE, BCRYPT_ECCPUBLIC_BLOB,
-    BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_HASH_HANDLE,
-    BCRYPT_KEY_HANDLE, BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA384_ALGORITHM,
-    CERT_BASIC_CONSTRAINTS2_INFO, CERT_CONTEXT, CERT_INFO, CERT_V1,
-    CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT, X509_ASN_ENCODING,
-    X509_BASIC_CONSTRAINTS2,
+    BCryptOpenAlgorithmProvider, BCryptVerifySignature, CERT_BASIC_CONSTRAINTS2_INFO, CERT_CONTEXT,
+    CERT_INFO, CERT_V1, CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT,
+    CertCompareCertificateName, CertCreateCertificateContext, CertFindExtension,
+    CertFreeCertificateContext, CertVerifyTimeValidity, CryptDecodeObjectEx,
+    CryptImportPublicKeyInfoEx2, CryptVerifyCertificateSignatureEx, X509_ASN_ENCODING,
+    X509_BASIC_CONSTRAINTS2, szOID_BASIC_CONSTRAINTS2,
 };
+use windows_sys::core::PCWSTR;
 
 const STATUS_SUCCESS: NTSTATUS = 0;
 const STATUS_INVALID_SIGNATURE: NTSTATUS = 0xC000_A000_u32 as NTSTATUS;
@@ -220,7 +219,7 @@ pub(crate) fn verify_cert_chain(
             None => {
                 return Err(io::Error::other(
                     "certificate chain validation failed: chain does not terminate at a pinned trust anchor",
-                ))
+                ));
             }
         }
     }

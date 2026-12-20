@@ -18,7 +18,7 @@ use reqwest::blocking::Client;
 use std::time::Duration;
 use std::{io, thread};
 
-use super::{base64_url_encode, StageTimer};
+use super::{StageTimer, base64_url_encode};
 
 // ---------------------------------------------------------------------------
 // MAA endpoint defaults
