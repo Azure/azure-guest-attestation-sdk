@@ -7,3 +7,7 @@
 
 # Binary attestation-evidence fixtures.
 *.bin binary
+
+# Language-aware diff hunk headers.
+*.rs diff=rust
+*.md diff=markdown

@@ -110,10 +110,11 @@ Every commit **must** pass all of the following before push.  These are the
 > suite: `crates/**`, `tools/**`, `Cargo.toml`, `Cargo.lock`,
 > `rust-toolchain.toml`, `.github/workflows/ci.yml`.
 
-### 2.1 Format
+### 2.1 Format and license headers
 
 ```bash
 cargo fmt --all -- --check
+bash scripts/check-license-headers.sh
 ```
 
 ### 2.2 Clippy (runs on Linux AND Windows)
@@ -177,8 +178,8 @@ The hook at `.githooks/pre-commit` **must** mirror the CI clippy flags:
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-If you edit the hook, keep it in sync with §2.2 above.  Never add
-`--all-features` to the hook.
+If you edit the hook, keep it in sync with §2.1 and §2.2 above (it also runs
+`scripts/check-license-headers.sh`).  Never add `--all-features` to the hook.
 
 ## 4. Cross-Platform Rules
 

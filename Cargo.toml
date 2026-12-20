@@ -47,7 +47,6 @@ base64 = "0.22"
 hex = "0.4"
 sha2 = "0.10"
 sha1 = "0.10"
-digest = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 
@@ -64,15 +63,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "tl
 webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["std"] }
 webpki-roots = "1"
 
-# HTTP - rustls-tls (no OpenSSL) with blocking + json support
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
-
 # Windows
 windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_Security_Cryptography"] }
-
-# Internal crates
-azure-guest-attestation-sdk = { path = "crates/azure-guest-attestation-sdk" }
-azure-tpm = { path = "crates/azure-tpm" }
 
 # ---------------------------------------------------------------------------
 # Shared lints. Every workspace member opts in with `[lints] workspace = true`

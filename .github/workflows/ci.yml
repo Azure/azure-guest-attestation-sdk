@@ -54,6 +54,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt
       - run: cargo fmt --all -- --check
+      - name: Check license headers
+        run: bash scripts/check-license-headers.sh
 
   # --------------------------------------------------------------------------
   # Clippy lint (per-platform, skipped on doc-only changes)

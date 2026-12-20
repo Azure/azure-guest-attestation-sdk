@@ -9,6 +9,13 @@ if ! cargo fmt --all -- --check 2>&1; then
     exit 1
 fi
 
+echo "pre-commit: checking license headers..."
+if ! bash scripts/check-license-headers.sh; then
+    echo ""
+    echo "ERROR: add the MIT license header to the files listed above."
+    exit 1
+fi
+
 echo "pre-commit: checking cargo clippy..."
 if ! cargo clippy --workspace --all-targets -- -D warnings 2>&1; then
     echo ""

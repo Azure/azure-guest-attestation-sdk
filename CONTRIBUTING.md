@@ -111,7 +111,8 @@ a single TPM instance within `cargo test`.
   anchors are marked `-text` so their bytes are never rewritten.
 - Use `cargo clippy` and address all warnings (see [Lints](#lints) below)
 - Add rustdoc comments for all public items
-- Include license headers in all source files:
+- Include license headers in all source files (checked by
+  `scripts/check-license-headers.sh` in CI and the pre-commit hook):
   ```rust
   // Copyright (c) Microsoft Corporation.
   // Licensed under the MIT License.
