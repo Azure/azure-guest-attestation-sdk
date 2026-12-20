@@ -89,6 +89,11 @@ pub(crate) fn random_bytes(bytes: &mut [u8]) -> std::io::Result<()> {
 
 /// Compute the SHA-1 digest of `parts` concatenated in order (20 bytes).
 #[cfg(all(feature = "native", target_os = "linux"))]
+#[expect(
+    clippy::expect_used,
+    reason = "OpenSSL SHA-1 only fails on allocation or a broken provider; callers such as \
+              replay_pcrs are infallible, matching the CNG backend's asserts"
+)]
 pub(crate) fn sha1_concat(parts: &[&[u8]]) -> Vec<u8> {
     use openssl::hash::{Hasher, MessageDigest};
     let mut hasher = Hasher::new(MessageDigest::sha1()).expect("openssl sha1 init");
@@ -119,17 +124,21 @@ mod windows_cng {
     pub(super) fn sha1(data: &[u8]) -> Vec<u8> {
         // SHA-1 digest length is fixed at 20 bytes.
         let mut out = [0u8; 20];
-        // Safety: FFI into CNG. Handles are opened/closed within this scope
-        // and buffer sizes match the SHA-1 digest length.
-        unsafe {
-            let mut alg = std::ptr::null_mut();
-            let status =
-                BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_SHA1_ALGORITHM, std::ptr::null(), 0);
-            assert!(
-                status == 0,
-                "BCryptOpenAlgorithmProvider(SHA1) failed: {status:#x}"
-            );
-            let status = BCryptHash(
+        let mut alg = std::ptr::null_mut();
+        // SAFETY: `&mut alg` is a valid out-pointer for the provider handle and
+        // `BCRYPT_SHA1_ALGORITHM` is a static NUL-terminated identifier.
+        let status = unsafe {
+            BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_SHA1_ALGORITHM, std::ptr::null(), 0)
+        };
+        assert!(
+            status == 0,
+            "BCryptOpenAlgorithmProvider(SHA1) failed: {status:#x}"
+        );
+        // SAFETY: `alg` is an open SHA-1 provider; `data` is readable for
+        // `data.len()` bytes and `out` is writable for exactly the 20-byte
+        // SHA-1 digest length.
+        let status = unsafe {
+            BCryptHash(
                 alg,
                 std::ptr::null(),
                 0,
@@ -137,10 +146,11 @@ mod windows_cng {
                 data.len() as u32,
                 out.as_mut_ptr(),
                 out.len() as u32,
-            );
-            assert!(status == 0, "BCryptHash(SHA1) failed: {status:#x}");
-            BCryptCloseAlgorithmProvider(alg, 0);
-        }
+            )
+        };
+        assert!(status == 0, "BCryptHash(SHA1) failed: {status:#x}");
+        // SAFETY: `alg` was opened above and is closed exactly once.
+        unsafe { BCryptCloseAlgorithmProvider(alg, 0) };
         out.to_vec()
     }
 }

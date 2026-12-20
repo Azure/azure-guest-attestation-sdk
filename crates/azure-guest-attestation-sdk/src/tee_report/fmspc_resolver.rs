@@ -81,6 +81,7 @@ pub struct TcbInfoResponse {
 }
 
 /// HTTP client that resolves an FMSPC to TCB info via THIM or Intel PCS.
+#[derive(Debug)]
 pub struct FmspcResolver {
     http: Client,
     base_url: String,
@@ -104,6 +105,10 @@ impl FmspcResolver {
     /// # Panics
     ///
     /// Panics if the HTTP client cannot be initialized with the selected backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
         Self {
             http: crate::crypto::http_client_builder()

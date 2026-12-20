@@ -1,0 +1,10 @@
+# Clippy lint *options*. Which lints are enabled lives in the root Cargo.toml
+# `[workspace.lints]` table; this file only tunes their behavior.
+
+# Tests may unwrap/expect/panic/dbg freely: a panic is the test failure report.
+# These cover `#[test]` functions and `#[cfg(test)]` modules only; helpers in
+# integration-test files (`tests/*.rs`) still need `#[expect]` with a reason.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true

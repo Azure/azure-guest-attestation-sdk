@@ -52,6 +52,7 @@ const TPM_SE_TRIAL: u8 = 0x03;
 /// Contains the transient handle for the created key and its public area.
 /// The handle should be flushed with [`TpmCommandExt::flush_context`] when no longer needed,
 /// or made persistent with [`TpmCommandExt::evict_control`].
+#[derive(Debug)]
 pub struct CreatedPrimary {
     /// Transient handle for the created primary key.
     pub handle: u32,

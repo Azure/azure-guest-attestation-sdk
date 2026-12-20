@@ -55,9 +55,13 @@ pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
     });
     let encoded = STANDARD.encode(sec1);
     let mut key_pem = String::from("-----BEGIN EC PRIVATE KEY-----\n");
-    for line in encoded.as_bytes().chunks(64) {
-        key_pem.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+    let mut rest = encoded.as_str();
+    while !rest.is_empty() {
+        // base64 is ASCII, so any byte offset is a char boundary.
+        let (line, tail) = rest.split_at(rest.len().min(64));
+        key_pem.push_str(line);
         key_pem.push('\n');
+        rest = tail;
     }
     key_pem.push_str("-----END EC PRIVATE KEY-----\n");
     let key_pair = rcgen::KeyPair::from_remote(Box::new(signer))

@@ -1,8 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Internal implementation — documentation deferred.
-#![allow(missing_docs)]
+#![expect(
+    missing_docs,
+    reason = "internal implementation; documentation deferred"
+)]
 
 use crate::types::PcrAlgorithm;
 use std::collections::BTreeMap;
@@ -250,81 +252,94 @@ fn read_windows_wbcl_registry() -> io::Result<Option<(Vec<u8>, PathBuf)>> {
     const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Control\IntegrityServices";
     const VALUE_NAME: &str = "WBCL";
 
-    unsafe {
-        let mut hkey: HKEY = std::ptr::null_mut();
-        let key_wide: Vec<u16> = KEY_PATH.encode_utf16().chain([0]).collect();
-        let status = RegOpenKeyExW(
+    let key_wide: Vec<u16> = KEY_PATH.encode_utf16().chain([0]).collect();
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: `key_wide` is a NUL-terminated UTF-16 string that outlives the
+    // call, and `&mut hkey` is a valid out-pointer for the opened key handle.
+    let status = unsafe {
+        RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             key_wide.as_ptr(),
             0,
             KEY_READ,
             &mut hkey,
-        );
-        if status != 0 {
-            let err = io::Error::from_raw_os_error(status as i32);
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) {
-                return Ok(None);
-            }
-            return Err(err);
-        }
+        )
+    };
+    if status != 0 {
+        return registry_absent_or_err(status);
+    }
 
-        let value_wide: Vec<u16> = VALUE_NAME.encode_utf16().chain([0]).collect();
-        let mut data_len: u32 = 0;
-        let status = RegQueryValueExW(
+    let value = query_registry_binary(hkey, VALUE_NAME);
+    // SAFETY: `hkey` was opened successfully above and is closed exactly once,
+    // after its last use.
+    unsafe { RegCloseKey(hkey) };
+
+    Ok(value?.map(|buffer| {
+        (
+            buffer,
+            PathBuf::from(r"HKLM\SYSTEM\CurrentControlSet\Control\IntegrityServices\WBCL"),
+        )
+    }))
+}
+
+/// Map a failed registry status: "not found" and "access denied" mean the
+/// value is unavailable (`Ok(None)`); anything else is an error.
+#[cfg(target_os = "windows")]
+fn registry_absent_or_err<T>(status: u32) -> io::Result<Option<T>> {
+    let err = io::Error::from_raw_os_error(status as i32);
+    if matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) {
+        return Ok(None);
+    }
+    Err(err)
+}
+
+/// Read a binary value from an open registry key. `Ok(None)` if the value is
+/// absent, unreadable, or empty.
+#[cfg(target_os = "windows")]
+fn query_registry_binary(hkey: HKEY, name: &str) -> io::Result<Option<Vec<u8>>> {
+    let name_wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut data_len: u32 = 0;
+    // SAFETY: `hkey` is an open key, `name_wide` is NUL-terminated and outlives
+    // the call, and a null data pointer with `&mut data_len` only queries the
+    // value's size.
+    let status = unsafe {
+        RegQueryValueExW(
             hkey,
-            value_wide.as_ptr(),
+            name_wide.as_ptr(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             &mut data_len,
-        );
-        if status != 0 {
-            let err = io::Error::from_raw_os_error(status as i32);
-            RegCloseKey(hkey);
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) {
-                return Ok(None);
-            }
-            return Err(err);
-        }
+        )
+    };
+    if status != 0 {
+        return registry_absent_or_err(status);
+    }
+    if data_len == 0 {
+        return Ok(None);
+    }
 
-        if data_len == 0 {
-            RegCloseKey(hkey);
-            return Ok(None);
-        }
-
-        let mut buffer = vec![0u8; data_len as usize];
-        let status = RegQueryValueExW(
+    let mut buffer = vec![0u8; data_len as usize];
+    // SAFETY: as above, and `buffer` is writable for `data_len` bytes; the API
+    // writes at most that many and updates `data_len` to the count written.
+    let status = unsafe {
+        RegQueryValueExW(
             hkey,
-            value_wide.as_ptr(),
+            name_wide.as_ptr(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             buffer.as_mut_ptr(),
             &mut data_len,
-        );
-        RegCloseKey(hkey);
-        if status != 0 {
-            let err = io::Error::from_raw_os_error(status as i32);
-            if matches!(
-                err.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) {
-                return Ok(None);
-            }
-            return Err(err);
-        }
-
-        buffer.truncate(data_len as usize);
-        Ok(Some((
-            buffer,
-            PathBuf::from(r"HKLM\SYSTEM\CurrentControlSet\Control\IntegrityServices\WBCL"),
-        )))
+        )
+    };
+    if status != 0 {
+        return registry_absent_or_err(status);
     }
+    buffer.truncate(data_len as usize);
+    Ok(Some(buffer))
 }
 
 pub fn load_event_log(path: Option<&Path>) -> io::Result<(Vec<u8>, PathBuf)> {

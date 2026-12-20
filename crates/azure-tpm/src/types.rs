@@ -1,8 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// TPM wire-format structures — per-field documentation deferred.
-#![allow(missing_docs)]
+#![expect(
+    missing_docs,
+    reason = "TPM wire-format structures; per-field documentation deferred"
+)]
 
 //! Minimal TPM2 type definitions with binary (un)marshalling helpers.
 //! These are intentionally partial and only cover what current code paths need.
@@ -171,6 +173,7 @@ pub struct TpmaObjectBits {
 }
 
 #[repr(u16)]
+#[derive(Debug)]
 pub enum TpmAlgId {
     Rsa = 0x0001,
     Sha256 = 0x000b,

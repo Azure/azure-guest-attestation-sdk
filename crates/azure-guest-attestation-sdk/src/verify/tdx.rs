@@ -32,7 +32,7 @@ fn strip_qgs_envelope(bytes: &[u8]) -> &[u8] {
     if bytes.len() < QGS_GET_QUOTE_RESP_PREFIX {
         return bytes;
     }
-    let le32 = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    let le32 = |o: usize| u32::from_le_bytes(core::array::from_fn(|i| bytes[o + i]));
     if le32(4) != QGS_TYPE_GET_QUOTE_RESP || le32(8) as usize != bytes.len() {
         return bytes;
     }

@@ -69,7 +69,7 @@ mod imp {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    pub fn run() -> Result<()> {
+    pub(crate) fn run() -> Result<()> {
         let cli = Cli::parse();
         let (tee, result): (&str, Result<Report, std::io::Error>) =
             match &cli.command {

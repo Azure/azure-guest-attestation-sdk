@@ -1,10 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Missing rustdoc on public items is allowed for the initial v0.1 release.
-// Comprehensive documentation will be added in a follow-up pass.
-#![allow(missing_docs)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
@@ -1591,9 +1587,13 @@ fn der_to_pem(label: &str, der: &[u8]) -> String {
     let b64 = eng.encode(der);
     let mut pem = String::new();
     pem.push_str(&format!("-----BEGIN {label}-----\n"));
-    for chunk in b64.as_bytes().chunks(64) {
-        pem.push_str(std::str::from_utf8(chunk).unwrap());
+    let mut rest = b64.as_str();
+    while !rest.is_empty() {
+        // base64 is ASCII, so any byte offset is a char boundary.
+        let (line, tail) = rest.split_at(rest.len().min(64));
+        pem.push_str(line);
         pem.push('\n');
+        rest = tail;
     }
     pem.push_str(&format!("-----END {label}-----\n"));
     pem
@@ -1920,7 +1920,11 @@ fn hex_preview(bytes: &[u8], max_chars: usize) -> String {
 
 fn load_event_logs_with_windows(
     explicit: Option<&Path>,
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] windows_dir: Option<&Path>,
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(unused_variables, reason = "only consulted on Windows")
+    )]
+    windows_dir: Option<&Path>,
 ) -> anyhow::Result<(Vec<Vec<u8>>, Vec<PathBuf>)> {
     if let Some(path) = explicit {
         let bytes = std::fs::read(path)
@@ -2489,6 +2493,8 @@ mod tests {
     }
 
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
+        // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
+        // has alignment 1, and T is only a padding-free repr(C) wire struct.
         unsafe { core::slice::from_raw_parts((value as *const T) as *const u8, size_of::<T>()) }
     }
 

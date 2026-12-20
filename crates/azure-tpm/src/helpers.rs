@@ -1,8 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Internal implementation — documentation deferred.
-#![allow(missing_docs)]
+#![expect(
+    missing_docs,
+    reason = "internal implementation; documentation deferred"
+)]
 
 use crate::error::TpmError;
 use crate::types::TpmCommandCode;
@@ -52,6 +54,14 @@ where
 /// Each slice in `session_auths` is the authValue (may be empty) for the corresponding authorized handle.
 /// The number of password sessions should match the number of authorized handles for the command,
 /// but this function does not enforce semantic correctness beyond encoding.
+///
+/// # Panics
+///
+/// Panics if the summed session sizes overflow `u32` (far beyond any TPM limit).
+#[expect(
+    clippy::expect_used,
+    reason = "overflow needs >4 GiB of auth data; encoding a wrong size would be worse"
+)]
 pub fn build_command_pw_sessions<F>(
     code: TpmCommandCode,
     handles: &[u32],
@@ -103,8 +113,27 @@ pub struct SessionEntry<'a> {
     pub attrs: u8,      // sessionAttributes bitfield
 }
 
+// Manual impl: `auth` may hold an authValue or HMAC, so only its length is shown.
+impl std::fmt::Debug for SessionEntry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionEntry")
+            .field("handle", &format_args!("{:#010x}", self.handle))
+            .field("auth_len", &self.auth.len())
+            .field("attrs", &format_args!("{:#04x}", self.attrs))
+            .finish()
+    }
+}
+
 /// Build a TPM command with arbitrary pre-existing session handles (e.g., policy session) plus optional auth bytes.
 /// Caller is responsible for ensuring the session handles are valid and bound to the required policy or auth state.
+///
+/// # Panics
+///
+/// Panics if the summed session sizes overflow `u32` (far beyond any TPM limit).
+#[expect(
+    clippy::expect_used,
+    reason = "overflow needs >4 GiB of auth data; encoding a wrong size would be worse"
+)]
 pub fn build_command_custom_sessions<F>(
     code: TpmCommandCode,
     handles: &[u32],

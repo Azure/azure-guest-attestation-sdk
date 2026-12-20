@@ -84,7 +84,7 @@ cargo test -p azure-guest-attestation-sdk --lib
 #### Lints & formatting
 
 ```bash
-cargo clippy -p azure-guest-attestation-sdk -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
@@ -109,13 +109,38 @@ a single TPM instance within `cargo test`.
   sets `newline_style = "Unix"`
 - Use LF line endings everywhere (enforced by `.gitattributes`). `.pem` trust
   anchors are marked `-text` so their bytes are never rewritten.
-- Use `cargo clippy` and address all warnings
+- Use `cargo clippy` and address all warnings (see [Lints](#lints) below)
 - Add rustdoc comments for all public items
 - Include license headers in all source files:
   ```rust
   // Copyright (c) Microsoft Corporation.
   // Licensed under the MIT License.
   ```
+
+### Lints
+
+Shared rustc and clippy lints live in `[workspace.lints]` in the root
+`Cargo.toml`; every member opts in with `[lints] workspace = true`. They are
+`warn` locally and fail CI through `-D warnings`. Key rules:
+
+- **Suppress with `#[expect(lint, reason = "...")]`, never `#[allow]`.** An
+  `expect` that stops firing is itself reported, so stale suppressions get
+  removed. Use the narrowest scope that works, and `cfg_attr(...)` when a lint
+  only fires on some platforms or builds.
+- **No implicit panics in library or tool code** (`unwrap`, `expect`,
+  `panic!`, `todo!`, `unimplemented!`, `dbg!`). Return an error instead. Keep
+  a panic only where returning an error would change a public API (for
+  example an infallible constructor with a documented `# Panics` section), and
+  mark it with `#[expect(clippy::expect_used, reason = "...")]`. `#[test]`
+  functions and `#[cfg(test)]` modules are exempt via `clippy.toml`.
+- **Every `unsafe` block has a `// SAFETY:` comment** and contains exactly one
+  unsafe operation. Calls inside an `unsafe fn` still need their own
+  `unsafe { }` block. Prefer RAII wrappers for FFI handles. injectorpp test
+  modules suppress both unsafe lints once at module level.
+- **Public types implement `Debug`.** Write it by hand where a field holds
+  secret material (for example TPM auth values) and redact that field.
+- **Library crates do not print.** `azure-tpm` and the SDK also enable
+  `clippy::print_stdout` and `clippy::print_stderr`; use `tracing` instead.
 
 ### Testing
 

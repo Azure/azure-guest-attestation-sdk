@@ -44,8 +44,9 @@ pub fn snp_report(bytes: &[u8]) -> crate::error::Result<SnpReport> {
             SNP_REPORT_SIZE,
         )));
     }
-    // Safety: SnpReport is repr(C) with no padding invariants beyond alignment,
-    // and we have verified the buffer is large enough.
+    // SAFETY: the length check above guarantees SNP_REPORT_SIZE readable bytes,
+    // `read_unaligned` imposes no alignment requirement, and SnpReport is a
+    // repr(C) struct of integers and byte arrays, so every bit pattern is valid.
     let report: SnpReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
     Ok(report)
 }
@@ -68,6 +69,10 @@ pub fn tdx_report(bytes: &[u8]) -> crate::error::Result<TdReport> {
             TDX_REPORT_SIZE,
         )));
     }
+    // SAFETY: the length check above guarantees TDX_REPORT_SIZE readable bytes,
+    // `read_unaligned` imposes no alignment requirement, and TdReport is a
+    // repr(C) struct of integers, byte arrays and integer-backed bitfields, so
+    // every bit pattern is valid.
     let report: TdReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
     Ok(report)
 }
@@ -104,6 +109,10 @@ pub fn vbs_report(bytes: &[u8]) -> crate::error::Result<VbsReport> {
             VBS_REPORT_SIZE,
         )));
     }
+    // SAFETY: the length check above guarantees VBS_REPORT_SIZE readable bytes,
+    // `read_unaligned` imposes no alignment requirement, and VbsReport is a
+    // repr(C) struct of integers, byte arrays and integer-backed bitfields, so
+    // every bit pattern is valid.
     let report: VbsReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
     Ok(report)
 }

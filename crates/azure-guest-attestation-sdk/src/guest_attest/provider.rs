@@ -68,6 +68,7 @@ pub trait AttestationProvider {
 /// Dummy provider that echoes back the request embedded in a JSON token.
 ///
 /// Useful for testing and diagnostics without network access.
+#[derive(Debug)]
 pub struct LoopbackProvider;
 
 impl AttestationProvider for LoopbackProvider {
@@ -91,6 +92,7 @@ impl AttestationProvider for LoopbackProvider {
 /// `https://sharedeus.eus.attest.azure.net`), the guest attestation path
 /// `/attest/AzureGuest?api-version=2020-10-01` is appended automatically.
 /// When a full URL is supplied (containing `/attest/`), it is used as-is.
+#[derive(Debug)]
 pub struct MaaProvider {
     client: Client,
     endpoint: String,
@@ -108,6 +110,10 @@ impl MaaProvider {
     /// # Panics
     ///
     /// Panics if the HTTP client cannot be initialized with the selected backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn new(endpoint: impl Into<String>) -> Self {
         let raw: String = endpoint.into();
         let resolved = resolve_maa_url(&raw, GUEST_ATTEST_PATH, GUEST_ATTEST_API_VERSION);

@@ -117,6 +117,8 @@ pub(crate) fn ecdsa_verify_raw(
     let curve_len = ec_curve_len(spki.PublicKey.cbData as usize)?;
 
     let mut key: BCRYPT_KEY_HANDLE = ptr::null_mut();
+    // SAFETY: `spki` borrows the live certificate context `ctx`, a null
+    // auxiliary pointer is permitted, and `&mut key` is a valid out-pointer.
     let ok =
         unsafe { CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, spki, 0, ptr::null(), &mut key) };
     if ok == 0 {
@@ -155,6 +157,10 @@ pub(crate) fn ecdsa_p256_verify_point(
     blob.extend_from_slice(x_y);
 
     let mut key: BCRYPT_KEY_HANDLE = ptr::null_mut();
+    let blob_len = len_u32(blob.len(), "EC public key blob")?;
+    // SAFETY: `provider.0` is an open ECDSA provider, `blob` is a well-formed
+    // BCRYPT_ECCKEY_BLOB readable for `blob_len` bytes, and `&mut key` is a
+    // valid out-pointer.
     nt("BCryptImportKeyPair", unsafe {
         BCryptImportKeyPair(
             provider.0,
@@ -162,7 +168,7 @@ pub(crate) fn ecdsa_p256_verify_point(
             BCRYPT_ECCPUBLIC_BLOB,
             &mut key,
             blob.as_ptr(),
-            len_u32(blob.len(), "EC public key blob")?,
+            blob_len,
             0,
         )
     })?;
@@ -238,6 +244,7 @@ fn issued_by(subject: &CertContext, issuer: &Cert) -> bool {
 }
 
 fn issuer_name_matches(subject: &CertContext, issuer: &CertContext) -> bool {
+    // SAFETY: both name blobs borrow live certificate contexts for the call.
     unsafe {
         CertCompareCertificateName(
             X509_ASN_ENCODING,
@@ -248,6 +255,8 @@ fn issuer_name_matches(subject: &CertContext, issuer: &CertContext) -> bool {
 }
 
 fn signature_verifies(subject: &CertContext, issuer: &CertContext) -> bool {
+    // SAFETY: `subject.0` and `issuer.0` are live CERT_CONTEXTs matching the
+    // *_CERT type flags, and the reserved trailing arguments are null/zero.
     unsafe {
         CryptVerifyCertificateSignatureEx(
             0,
@@ -263,6 +272,7 @@ fn signature_verifies(subject: &CertContext, issuer: &CertContext) -> bool {
 }
 
 fn time_valid(ctx: &CertContext) -> bool {
+    // SAFETY: a null time means "now", and `ctx.info()` borrows a live context.
     unsafe { CertVerifyTimeValidity(ptr::null(), ctx.info()) == 0 }
 }
 
@@ -270,16 +280,21 @@ fn time_valid(ctx: &CertContext) -> bool {
 /// predate `basicConstraints`; OpenSSL accepts them as CAs, so this does too.
 fn is_ca(ctx: &CertContext) -> bool {
     let info = ctx.info();
+    // SAFETY: the OID is a static NUL-terminated string and `rgExtension`
+    // points to `cExtension` entries owned by the live certificate context.
     let ext =
         unsafe { CertFindExtension(szOID_BASIC_CONSTRAINTS2, info.cExtension, info.rgExtension) };
     if ext.is_null() {
         return info.dwVersion == CERT_V1;
     }
+    // SAFETY: `ext` is non-null and points into the live certificate context.
+    let value = unsafe { (*ext).Value };
     // `CERT_BASIC_CONSTRAINTS2_INFO` needs 4-byte alignment; a u32 buffer gives it.
     let mut buf = [0u32; 8];
     let mut len = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: `value` describes encoded bytes owned by the certificate context;
+    // `buf` is writable for `len` bytes and `&mut len` is a valid in/out pointer.
     let ok = unsafe {
-        let value = (*ext).Value;
         CryptDecodeObjectEx(
             X509_ASN_ENCODING,
             X509_BASIC_CONSTRAINTS2,
@@ -294,6 +309,8 @@ fn is_ca(ctx: &CertContext) -> bool {
     if ok == 0 {
         return false;
     }
+    // SAFETY: the decode succeeded, so `buf` (suitably aligned, see above) now
+    // holds an initialized CERT_BASIC_CONSTRAINTS2_INFO.
     let bc = unsafe { &*buf.as_ptr().cast::<CERT_BASIC_CONSTRAINTS2_INFO>() };
     bc.fCA != 0
 }
@@ -376,14 +393,18 @@ fn verify_with_key(
     let mut sig = fixed_width_be(r_be, curve_len, "r")?;
     sig.extend_from_slice(&fixed_width_be(s_be, curve_len, "s")?);
     let dgst = digest(digest_alg, msg)?;
+    let dgst_len = len_u32(dgst.len(), "digest")?;
+    let sig_len = len_u32(sig.len(), "signature")?;
+    // SAFETY: `key.0` is a live key handle, a null padding pointer is correct
+    // for ECDSA, and `dgst`/`sig` are readable for their stated lengths.
     let status = unsafe {
         BCryptVerifySignature(
             key.0,
             ptr::null(),
             dgst.as_ptr(),
-            len_u32(dgst.len(), "digest")?,
+            dgst_len,
             sig.as_ptr(),
-            len_u32(sig.len(), "signature")?,
+            sig_len,
             0,
         )
     };
@@ -403,6 +424,8 @@ fn digest(alg: DigestAlg, data: &[u8]) -> io::Result<Vec<u8>> {
     };
     let provider = AlgProvider::open(alg_id)?;
     let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
+    // SAFETY: `provider.0` is an open hash provider, `&mut handle` is a valid
+    // out-pointer, and null/0 hash-object and secret buffers are permitted.
     nt("BCryptCreateHash", unsafe {
         BCryptCreateHash(
             provider.0,
@@ -415,10 +438,14 @@ fn digest(alg: DigestAlg, data: &[u8]) -> io::Result<Vec<u8>> {
         )
     })?;
     let hash = HashHandle(handle);
+    let data_len = len_u32(data.len(), "hash input")?;
+    // SAFETY: `hash.0` is a live hash and `data` is readable for `data_len` bytes.
     nt("BCryptHashData", unsafe {
-        BCryptHashData(hash.0, data.as_ptr(), len_u32(data.len(), "hash input")?, 0)
+        BCryptHashData(hash.0, data.as_ptr(), data_len, 0)
     })?;
     let mut out = vec![0u8; out_len];
+    // SAFETY: `hash.0` is a live hash and `out` is writable for `out_len`
+    // bytes, which is the digest size of the selected algorithm.
     nt("BCryptFinishHash", unsafe {
         BCryptFinishHash(hash.0, out.as_mut_ptr(), out_len as u32, 0)
     })?;
@@ -446,13 +473,10 @@ struct CertContext(*const CERT_CONTEXT);
 
 impl CertContext {
     fn new(der: &[u8]) -> io::Result<Self> {
-        let ctx = unsafe {
-            CertCreateCertificateContext(
-                X509_ASN_ENCODING,
-                der.as_ptr(),
-                len_u32(der.len(), "certificate")?,
-            )
-        };
+        let der_len = len_u32(der.len(), "certificate")?;
+        // SAFETY: `der` is readable for `der_len` bytes; crypt32 copies it into
+        // the returned context, which `Drop` frees.
+        let ctx = unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, der.as_ptr(), der_len) };
         if ctx.is_null() {
             return Err(other("parse DER certificate", io::Error::last_os_error()));
         }
@@ -460,12 +484,18 @@ impl CertContext {
     }
 
     fn info(&self) -> &CERT_INFO {
-        unsafe { &*(*self.0).pCertInfo }
+        // SAFETY: `self.0` is a live, non-null context created in `new`.
+        let info = unsafe { (*self.0).pCertInfo };
+        // SAFETY: crypt32 always populates `pCertInfo`, and it lives as long as
+        // the context, which `&self` borrows.
+        unsafe { &*info }
     }
 }
 
 impl Drop for CertContext {
     fn drop(&mut self) {
+        // SAFETY: `self.0` came from CertCreateCertificateContext and is freed
+        // only here.
         unsafe { CertFreeCertificateContext(self.0) };
     }
 }
@@ -475,6 +505,8 @@ struct AlgProvider(BCRYPT_ALG_HANDLE);
 impl AlgProvider {
     fn open(alg_id: PCWSTR) -> io::Result<Self> {
         let mut handle: BCRYPT_ALG_HANDLE = ptr::null_mut();
+        // SAFETY: `&mut handle` is a valid out-pointer and `alg_id` is one of
+        // the static NUL-terminated BCRYPT_*_ALGORITHM identifiers.
         nt("BCryptOpenAlgorithmProvider", unsafe {
             BCryptOpenAlgorithmProvider(&mut handle, alg_id, ptr::null(), 0)
         })?;
@@ -484,6 +516,8 @@ impl AlgProvider {
 
 impl Drop for AlgProvider {
     fn drop(&mut self) {
+        // SAFETY: the handle came from a successful BCryptOpenAlgorithmProvider
+        // and is closed only here.
         unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
     }
 }
@@ -492,6 +526,8 @@ struct HashHandle(BCRYPT_HASH_HANDLE);
 
 impl Drop for HashHandle {
     fn drop(&mut self) {
+        // SAFETY: the handle came from a successful BCryptCreateHash and is
+        // destroyed only here.
         unsafe { BCryptDestroyHash(self.0) };
     }
 }
@@ -500,6 +536,8 @@ struct KeyHandle(BCRYPT_KEY_HANDLE);
 
 impl Drop for KeyHandle {
     fn drop(&mut self) {
+        // SAFETY: the handle came from a successful key import and is destroyed
+        // only here.
         unsafe { BCryptDestroyKey(self.0) };
     }
 }

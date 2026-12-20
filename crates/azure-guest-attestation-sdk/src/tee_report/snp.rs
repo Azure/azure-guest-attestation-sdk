@@ -109,8 +109,8 @@ impl SnpReport {
     pub fn mitigation_vectors(&self) -> Option<(u64, u64)> {
         (self.version == 5).then(|| {
             (
-                u64::from_le_bytes(self._reserved4[..8].try_into().unwrap()),
-                u64::from_le_bytes(self._reserved4[8..16].try_into().unwrap()),
+                u64::from_le_bytes(core::array::from_fn(|i| self._reserved4[i])),
+                u64::from_le_bytes(core::array::from_fn(|i| self._reserved4[8 + i])),
             )
         })
     }
@@ -122,6 +122,10 @@ const _: () = {
 };
 
 #[cfg(test)]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
+)]
 mod tests {
     use super::*;
     use core::mem::{align_of, size_of};

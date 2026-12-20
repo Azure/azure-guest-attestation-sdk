@@ -226,6 +226,10 @@ fn algorithms() -> Vec<&'static dyn SignatureVerificationAlgorithm> {
     let all = rustls_symcrypt::default_symcrypt_provider()
         .signature_verification_algorithms
         .all;
+    #[expect(
+        clippy::expect_used,
+        reason = "the RSA-PSS/SHA-384 entry is part of rustls-symcrypt's static provider table"
+    )]
     let amd = AMD.get_or_init(|| {
         AmdPssEncoding(
             all.iter()

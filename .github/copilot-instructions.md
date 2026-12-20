@@ -296,6 +296,30 @@ collisions when sharing a reference TPM instance (e.g. `0x0150_XXXX`).
   ```
 - Rustdoc comments on all public items.
 - Use `tracing::info!` / `tracing::debug!` (not `println!`) for diagnostics.
+  The library crates (`azure-tpm`, SDK) enforce this with
+  `clippy::print_stdout` / `clippy::print_stderr`.
+- **Lints** are defined once in root `Cargo.toml` `[workspace.lints]` (every
+  member has `[lints] workspace = true`); options live in `clippy.toml`.
+  Do not add per-crate lint tables; add crate-specific lints as `#![warn]` in
+  the crate root.
+- **Suppressions**: `#[expect(lint, reason = "...")]` only — `#[allow]` is
+  itself a lint error.  Scope it as narrowly as possible; use
+  `#[cfg_attr(<cfg>, expect(...))]` when a lint fires only on some
+  platforms/features (an unfulfilled `expect` is a warning, so CI catches a
+  mismatch).
+- **No implicit panics** outside tests (`unwrap`/`expect`/`panic!`/`todo!`/
+  `unimplemented!`/`dbg!`).  Return an error; keep a panic only where an
+  error would break a public API, documented under `# Panics` and marked
+  with `#[expect(clippy::expect_used, reason = ...)]`.  clippy only exempts
+  `#[test]` fns and `#[cfg(test)]` modules — helpers in `tests/*.rs` and
+  `#[cfg(all(test, vtpm_tests))]` modules need an explicit `expect`.
+- **Unsafe**: every `unsafe` block carries a `// SAFETY:` comment and holds a
+  single unsafe operation; `unsafe fn` bodies still need explicit blocks
+  (`unsafe_op_in_unsafe_fn`).  Prefer RAII wrappers for FFI handles.
+  injectorpp test modules use one module-level
+  `#[expect(clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
+- **Debug**: every public type implements `Debug`; hand-write it to redact
+  secrets (e.g. TPM session `auth`).
 
 ## 8. Git Workflow
 

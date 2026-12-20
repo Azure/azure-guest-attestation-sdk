@@ -28,6 +28,21 @@ pub trait RawTpm {
     fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>>;
 }
 
+impl std::fmt::Debug for Tpm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let transport = match &self.inner {
+            #[cfg(unix)]
+            Inner::Unix(_) => "device",
+            #[cfg(windows)]
+            Inner::Windows(_) => "tbs",
+            Inner::Reference(_) => "reference",
+        };
+        f.debug_struct("Tpm")
+            .field("transport", &transport)
+            .finish_non_exhaustive()
+    }
+}
+
 enum Inner {
     #[cfg(unix)]
     Unix(TpmInner),
@@ -143,12 +158,12 @@ mod unix {
     /// response header from causing a multi-GiB allocation.
     const MAX_TPM_RESPONSE_SIZE: usize = 64 * 1024;
 
-    pub struct Tpm {
+    pub(super) struct Tpm {
         file: Mutex<std::fs::File>,
     }
 
     impl Tpm {
-        pub fn open() -> io::Result<Self> {
+        pub(super) fn open() -> io::Result<Self> {
             let candidates = ["/dev/tpmrm0", "/dev/tpm0"];
             let mut last_err = None;
             for path in candidates {
@@ -166,7 +181,7 @@ mod unix {
                 .unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No TPM device")))
         }
 
-        pub fn transmit(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+        pub(super) fn transmit(&self, command: &[u8]) -> io::Result<Vec<u8>> {
             let mut f = self
                 .file
                 .lock()
@@ -213,13 +228,13 @@ mod windows {
     use std::io;
     use std::sync::Mutex;
 
-    pub struct Tpm {
+    pub(super) struct Tpm {
         handle: u32, // TBS_HCONTEXT
         lock: Mutex<()>,
     }
 
     impl Tpm {
-        pub fn open() -> io::Result<Self> {
+        pub(super) fn open() -> io::Result<Self> {
             let params2 = win_ffi::TBS_CONTEXT_PARAMS2 {
                 version: win_ffi::TPM_VERSION_20, // required for PARAMS2  [1](https://learn.microsoft.com/en-us/windows/win32/api/tbs/ns-tbs-tbs_context_params2)
                 Anonymous: win_ffi::TBS_CONTEXT_PARAMS2_FLAGS { asUINT32: 0x6 }, // includeTpm12 | includeTpm20
@@ -253,7 +268,7 @@ mod windows {
             )))
         }
 
-        pub fn transmit(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+        pub(super) fn transmit(&self, command: &[u8]) -> io::Result<Vec<u8>> {
             if command.len() > u32::MAX as usize {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -315,32 +330,38 @@ mod windows {
 
     // Minimal subset of TBS FFI we need (manual because windows crate does not currently expose TBS APIs).
     mod win_ffi {
-        pub const TBS_SUCCESS: u32 = 0;
-        pub const TPM_VERSION_20: u32 = 2;
-        pub const TBS_COMMAND_LOCALITY_ZERO: u32 = 0;
-        pub const TBS_COMMAND_PRIORITY_NORMAL: u32 = 100;
+        pub(super) const TBS_SUCCESS: u32 = 0;
+        pub(super) const TPM_VERSION_20: u32 = 2;
+        pub(super) const TBS_COMMAND_LOCALITY_ZERO: u32 = 0;
+        pub(super) const TBS_COMMAND_PRIORITY_NORMAL: u32 = 100;
 
-        // Allow non-snake / camel case naming that matches the Windows SDK for FFI correctness.
-        #[allow(non_snake_case)]
+        #[expect(
+            non_snake_case,
+            reason = "field names match the Windows SDK tbs.h definition"
+        )]
         #[repr(C)]
-        pub union TBS_CONTEXT_PARAMS2_FLAGS {
-            pub asUINT32: u32, // bit 0: requestRaw, bit 1: includeTpm12, bit 2: includeTpm20
+        pub(super) union TBS_CONTEXT_PARAMS2_FLAGS {
+            pub(super) asUINT32: u32, // bit 0: requestRaw, bit 1: includeTpm12, bit 2: includeTpm20
         }
 
         #[repr(C)]
-        #[allow(non_camel_case_types)]
-        #[allow(non_snake_case)]
-        pub struct TBS_CONTEXT_PARAMS2 {
-            pub version: u32, // must be TPM_VERSION_20 for PARAMS2
-            pub Anonymous: TBS_CONTEXT_PARAMS2_FLAGS,
+        #[expect(
+            non_snake_case,
+            reason = "field names match the Windows SDK tbs.h definition"
+        )]
+        pub(super) struct TBS_CONTEXT_PARAMS2 {
+            pub(super) version: u32, // must be TPM_VERSION_20 for PARAMS2
+            pub(super) Anonymous: TBS_CONTEXT_PARAMS2_FLAGS,
         }
 
         #[link(name = "tbs")]
         extern "system" {
-            pub fn Tbsi_Context_Create(params: *const TBS_CONTEXT_PARAMS2, handle: *mut u32)
-                -> u32;
-            pub fn Tbsip_Context_Close(handle: u32);
-            pub fn Tbsip_Submit_Command(
+            pub(super) fn Tbsi_Context_Create(
+                params: *const TBS_CONTEXT_PARAMS2,
+                handle: *mut u32,
+            ) -> u32;
+            pub(super) fn Tbsip_Context_Close(handle: u32);
+            pub(super) fn Tbsip_Submit_Command(
                 handle: u32,
                 locality: u32,
                 priority: u32,
@@ -368,6 +389,11 @@ mod windows {
 // exist per process.  We keep a process-global singleton behind `OnceLock` and
 // serialize command execution through a `Mutex`.
 #[cfg(all(test, vtpm_tests))]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test-only harness; clippy's allow-*-in-tests does not recognise cfg(all(test, ..))"
+)]
 mod reference_harness {
     use super::{RawTpm, Tpm};
     use std::io;

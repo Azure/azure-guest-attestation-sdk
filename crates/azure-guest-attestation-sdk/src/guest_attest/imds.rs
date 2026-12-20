@@ -34,6 +34,7 @@ fn throttle_delay(attempt: u32, retry_after: Option<&reqwest::header::HeaderValu
 /// Subset IMDS client for platform endorsements (SNP VCEK chain + TDX quote).
 ///
 /// Network errors are mapped to [`io::Error`].
+#[derive(Debug)]
 pub struct ImdsClient {
     http: Client,
 }
@@ -51,6 +52,10 @@ impl ImdsClient {
     ///
     /// Panics if the HTTP client cannot be initialized. There is no untimed
     /// fallback and no fallback to another cryptographic backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn new() -> Self {
         // Connect timeout fails fast when the metadata IP is unroutable;
         // the longer overall timeout accommodates TD Quote generation on Azure.
@@ -283,6 +288,11 @@ impl Default for ImdsClient {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"
+)]
 mod tests {
     use super::*;
     use injectorpp::interface::injector::*;

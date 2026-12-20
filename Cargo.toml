@@ -75,9 +75,36 @@ azure-guest-attestation-sdk = { path = "crates/azure-guest-attestation-sdk" }
 azure-tpm = { path = "crates/azure-tpm" }
 
 # ---------------------------------------------------------------------------
-# Shared lints. Declares the custom `vtpm_tests` cfg (set via
-# RUSTFLAGS="--cfg vtpm_tests") so the `unexpected_cfgs` lint does not fire
-# under CI's `-Dwarnings`. Opt in per-crate with `[lints] workspace = true`.
+# Shared lints. Every workspace member opts in with `[lints] workspace = true`
+# (Cargo does not merge per-crate additions with `workspace = true`, so
+# crate-specific lints go in `#![warn(...)]` attributes in that crate root).
+#
+# Levels are `warn`: CI runs clippy with `-D warnings`, so these fail CI while
+# keeping local iteration fast. Lint *options* live in `clippy.toml`.
+#
+# Suppress a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`
+# (enforced by `clippy::allow_attributes`): an `expect` that stops firing is
+# itself reported, so stale suppressions cannot accumulate.
 # ---------------------------------------------------------------------------
 [workspace.lints.rust]
+# Declares the custom `vtpm_tests` cfg (set via RUSTFLAGS="--cfg vtpm_tests").
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(vtpm_tests)'] }
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# No leftover debugging or placeholder code.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# No implicit panics in non-test code (tests are exempt via clippy.toml).
+panic = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+# Every `unsafe` block states why it is sound, one operation per block.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+# Suppressions are `#[expect(..., reason = "...")]`.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

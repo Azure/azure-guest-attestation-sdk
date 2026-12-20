@@ -75,6 +75,7 @@ impl EndorsementResponse {
 ///
 /// Create with [`ThimClient::new`] (uses [`DEFAULT_REGION`]) or
 /// [`ThimClient::with_base_url`] for a custom endpoint.
+#[derive(Debug)]
 pub struct ThimClient {
     http: Client,
     base_url: String,
@@ -86,6 +87,10 @@ impl ThimClient {
     /// # Panics
     ///
     /// Panics if the HTTP client cannot be initialized with the selected backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn new(region: &str) -> Self {
         Self {
             http: crate::crypto::http_client_builder()
@@ -100,6 +105,10 @@ impl ThimClient {
     /// # Panics
     ///
     /// Panics if the HTTP client cannot be initialized with the selected backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn with_base_url(base_url: &str) -> Self {
         Self {
             http: crate::crypto::http_client_builder()

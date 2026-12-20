@@ -224,6 +224,10 @@ impl TdReport {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
+)]
 mod tests {
     use super::*;
     use core::mem::{align_of, size_of};

@@ -21,8 +21,6 @@
 //!     --bind 0.0.0.0:443 --tls-cert cert.pem --tls-key key.pem
 //! ```
 
-#![allow(missing_docs)]
-
 use axum::{
     extract::Json as JsonExtract,
     http::{header, StatusCode},
@@ -1701,6 +1699,9 @@ async fn main() {
         eprintln!("║  http://{:<39} ║", cli.bind);
         eprintln!("╚══════════════════════════════════════════════════╝");
 
-        axum::serve(listener, app).await.expect("Server error");
+        if let Err(e) = axum::serve(listener, app).await {
+            eprintln!("Error: server error: {e}");
+            std::process::exit(1);
+        }
     }
 }

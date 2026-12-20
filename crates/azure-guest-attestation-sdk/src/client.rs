@@ -255,6 +255,7 @@ pub struct DeviceEvidence {
 /// Owns the TPM connection internally. Create one via [`AttestationClient::new`]
 /// and call methods to collect evidence, endorsements, build reports, or perform
 /// end-to-end attestation.
+#[derive(Debug)]
 pub struct AttestationClient {
     tpm: Tpm,
 }
@@ -807,6 +808,11 @@ fn build_isolation_info(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"
+)]
 mod tests {
     use super::*;
     use std::io;
