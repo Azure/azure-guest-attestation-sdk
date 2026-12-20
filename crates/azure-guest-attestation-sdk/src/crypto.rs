@@ -21,6 +21,12 @@
 
 use std::io;
 
+/// The single construction point for every HTTP client in the SDK: returns a
+/// builder with the selected crypto backend's TLS provider installed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sanctioned place where reqwest clients are created (clippy.toml)"
+)]
 pub(crate) fn http_client_builder() -> reqwest::blocking::ClientBuilder {
     let builder = reqwest::blocking::Client::builder();
     #[cfg(feature = "symcrypt")]

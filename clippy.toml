@@ -8,3 +8,23 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
+
+# Lint metadata/doc checks (e.g. missing `# Safety` / `# Panics` sections)
+# also apply to private items.
+check-private-items = true
+
+disallowed-methods = [
+    # Every HTTP client must come from `crypto::http_client_builder`, which
+    # installs the selected crypto backend's TLS provider (e.g. SymCrypt).
+    { path = "reqwest::blocking::Client::new", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::blocking::Client::builder", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::blocking::ClientBuilder::new", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::blocking::get", reason = "use a client from crate::crypto::http_client_builder()" },
+    { path = "reqwest::Client::new", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::Client::builder", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::ClientBuilder::new", reason = "use crate::crypto::http_client_builder()" },
+    { path = "reqwest::get", reason = "use a client from crate::crypto::http_client_builder()" },
+    # On Windows these return `\\?\` verbatim paths that many tools reject.
+    { path = "std::fs::canonicalize", reason = "you likely want std::path::absolute" },
+    { path = "std::path::Path::canonicalize", reason = "you likely want std::path::absolute" },
+]

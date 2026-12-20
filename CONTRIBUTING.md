@@ -146,6 +146,10 @@ Shared rustc and clippy lints live in `[workspace.lints]` in the root
   secret material (for example TPM auth values) and redact that field.
 - **Library crates do not print.** `azure-tpm` and the SDK also enable
   `clippy::print_stdout` and `clippy::print_stderr`; use `tracing` instead.
+- **HTTP clients come from `crypto::http_client_builder()`.** `clippy.toml`
+  bans constructing `reqwest` clients directly, so every client uses the
+  selected backend's TLS provider (for example SymCrypt). It also bans
+  `canonicalize`; use `std::path::absolute` instead.
 
 ### Testing
 

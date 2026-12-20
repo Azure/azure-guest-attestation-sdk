@@ -325,6 +325,10 @@ collisions when sharing a reference TPM instance (e.g. `0x0150_XXXX`).
   `#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
 - **Debug**: every public type implements `Debug`; hand-write it to redact
   secrets (e.g. TPM session `auth`).
+- **HTTP clients** must come from `crypto::http_client_builder()` (it installs
+  the backend's TLS provider, e.g. SymCrypt); `clippy.toml`
+  `disallowed-methods` bans direct `reqwest` client construction and
+  `canonicalize` (use `std::path::absolute`).
 
 ## 8. Git Workflow
 
