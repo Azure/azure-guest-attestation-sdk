@@ -108,7 +108,9 @@ Every commit **must** pass all of the following before push.  These are the
 > non-code files (markdown, scripts, etc.).  Push to `main` always runs
 > everything.  The `fmt` job always runs.  Code paths that trigger the full
 > suite: `crates/**`, `tools/**`, `Cargo.toml`, `Cargo.lock`,
-> `rust-toolchain.toml`, `.github/workflows/ci.yml`.
+> `rust-toolchain.toml`, `clippy.toml`, `.cargo/config.toml`,
+> `.config/nextest.toml`, `.github/workflows/ci.yml`.  When adding a file
+> that changes how cargo, clippy, or nextest behaves, add it to this filter.
 
 ### 2.1 Format and license headers
 

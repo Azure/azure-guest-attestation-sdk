@@ -39,6 +39,9 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
+              - 'clippy.toml'
+              - '.cargo/config.toml'
+              - '.config/nextest.toml'
               - '.github/workflows/ci.yml'
 
   # --------------------------------------------------------------------------
