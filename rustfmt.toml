@@ -1,0 +1,3 @@
+# Only stable rustfmt options: CI formats with the pinned stable toolchain.
+# Everything not listed here uses rustfmt defaults.
+newline_style = "Unix"

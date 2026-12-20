@@ -188,7 +188,7 @@ CI tests on **both Linux and Windows**.  Every change must work on both.
 | No Unix-only paths | Use `std::path` / `std::env::consts::OS` — never hardcode `/dev/...` outside `#[cfg(unix)]` |
 | No Unix-only APIs | `io::Error::other()` requires Rust ≥ 1.74 — OK for MSRV 1.90 |
 | Windows `#[cfg]` | Windows-specific code must be gated with `#[cfg(target_os = "windows")]` |
-| Line endings | The repo uses LF (`.gitattributes`). Don't introduce CRLF. |
+| Line endings | LF everywhere: `.gitattributes` (`* text=auto eol=lf`) plus `rustfmt.toml` (`newline_style = "Unix"`). Don't introduce CRLF. `*.pem` is `-text` so pinned trust anchors are never rewritten. |
 | Dev-dependencies | Must compile on **all** CI platforms (Linux + Windows). If a dev-dep is platform-specific, gate its usage with `#[cfg(...)]` |
 
 ## 5. Reference-TPM Harness (`--cfg vtpm_tests`)

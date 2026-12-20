@@ -3,7 +3,7 @@
 set -e
 
 echo "pre-commit: checking cargo fmt..."
-if ! cargo fmt -- --check 2>&1; then
+if ! cargo fmt --all -- --check 2>&1; then
     echo ""
     echo "ERROR: cargo fmt check failed. Run 'cargo fmt' and stage the changes."
     exit 1

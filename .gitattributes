@@ -1,0 +1,9 @@
+# Normalize text files to LF in the repository and in working copies, on every
+# platform. rustfmt.toml (`newline_style = "Unix"`) enforces the same for .rs.
+* text=auto eol=lf
+
+# Pinned trust anchors and verifier collateral: never rewrite their bytes.
+*.pem -text
+
+# Binary attestation-evidence fixtures.
+*.bin binary

@@ -85,7 +85,7 @@ cargo test -p azure-guest-attestation-sdk --lib
 
 ```bash
 cargo clippy -p azure-guest-attestation-sdk -- -D warnings
-cargo fmt -- --check
+cargo fmt --all -- --check
 ```
 
 #### vTPM Threading Model
@@ -105,7 +105,10 @@ a single TPM instance within `cargo test`.
 
 ### Style
 
-- Follow standard Rust formatting (`cargo fmt`)
+- Follow standard Rust formatting (`cargo fmt --all`); `rustfmt.toml` only
+  sets `newline_style = "Unix"`
+- Use LF line endings everywhere (enforced by `.gitattributes`). `.pem` trust
+  anchors are marked `-text` so their bytes are never rewritten.
 - Use `cargo clippy` and address all warnings
 - Add rustdoc comments for all public items
 - Include license headers in all source files:
