@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+//! CLI tests that render saved TEE reports through `azure-guest-attest`.
+
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers outside #[test] fns; a failure should abort the test"

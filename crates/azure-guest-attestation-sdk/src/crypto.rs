@@ -272,13 +272,13 @@ mod windows_cng {
         let sym_key = SymmetricKey(key_handle);
 
         let auth_info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
-            cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+            cbSize: size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
             dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
-            pbNonce: nonce.as_ptr() as *mut u8,
+            pbNonce: nonce.as_ptr().cast_mut(),
             cbNonce: nonce.len() as u32,
-            pbAuthData: aad.as_ptr() as *mut u8,
+            pbAuthData: aad.as_ptr().cast_mut(),
             cbAuthData: aad.len() as u32,
-            pbTag: tag.as_ptr() as *mut u8,
+            pbTag: tag.as_ptr().cast_mut(),
             cbTag: tag.len() as u32,
             pbMacContext: std::ptr::null_mut(),
             cbMacContext: 0,
@@ -298,7 +298,7 @@ mod windows_cng {
                 sym_key.0,
                 ciphertext.as_ptr(),
                 ciphertext.len() as u32,
-                &auth_info as *const _ as *const core::ffi::c_void,
+                std::ptr::from_ref(&auth_info).cast::<core::ffi::c_void>(),
                 std::ptr::null_mut(),
                 0,
                 out.as_mut_ptr(),

@@ -338,9 +338,9 @@ fn root_policy(root: &Cert, time: UnixTime, subordinate_cas: u32) -> Result<(), 
         if extension.critical
             && !matches!(
                 extension.parsed_extension(),
-                x509_parser::extensions::ParsedExtension::BasicConstraints(_)
-                    | x509_parser::extensions::ParsedExtension::KeyUsage(_)
-                    | x509_parser::extensions::ParsedExtension::NameConstraints(_)
+                ParsedExtension::BasicConstraints(_)
+                    | ParsedExtension::KeyUsage(_)
+                    | ParsedExtension::NameConstraints(_)
             )
         {
             return Err(webpki::Error::UnsupportedCriticalExtension);

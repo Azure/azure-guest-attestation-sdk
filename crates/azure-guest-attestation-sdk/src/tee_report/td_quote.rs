@@ -1118,7 +1118,7 @@ fn read_unaligned<T: Copy>(
     if bytes.len() < *cursor + size {
         return Err(TdQuoteParseError::Truncated(context));
     }
-    let ptr = bytes[*cursor..*cursor + size].as_ptr() as *const T;
+    let ptr = bytes[*cursor..*cursor + size].as_ptr().cast::<T>();
     // SAFETY: the slice above is exactly size_of::<T>() readable bytes and
     // `read_unaligned` has no alignment requirement. This private helper is
     // only instantiated with repr(C) quote wire structs made of integers and
@@ -1130,7 +1130,7 @@ fn read_unaligned<T: Copy>(
 
 fn read_unaligned_slice<T: Copy + Sized>(slice: &[u8]) -> T {
     debug_assert_eq!(slice.len(), size_of::<T>());
-    let ptr = slice.as_ptr() as *const T;
+    let ptr = slice.as_ptr().cast::<T>();
     // SAFETY: callers pass a slice of exactly size_of::<T>() bytes (asserted in
     // debug builds) and only instantiate T with repr(C) quote wire structs made
     // of integers and byte arrays, for which every bit pattern is valid.
@@ -1728,7 +1728,9 @@ mod tests {
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
         // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
         // has alignment 1, and T is only a padding-free repr(C) wire struct.
-        unsafe { core::slice::from_raw_parts((value as *const T) as *const u8, size_of::<T>()) }
+        unsafe {
+            core::slice::from_raw_parts(ptr::from_ref::<T>(value).cast::<u8>(), size_of::<T>())
+        }
     }
 
     fn zero_tdx10_body() -> TdQuoteBodyTdx10 {

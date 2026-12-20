@@ -261,9 +261,9 @@ fn signature_verifies(subject: &CertContext, issuer: &CertContext) -> bool {
             0,
             X509_ASN_ENCODING,
             CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT,
-            subject.0 as *const c_void,
+            subject.0.cast::<c_void>(),
             CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT,
-            issuer.0 as *const c_void,
+            issuer.0.cast::<c_void>(),
             0,
             ptr::null_mut(),
         ) != 0
@@ -290,7 +290,7 @@ fn is_ca(ctx: &CertContext) -> bool {
     let value = unsafe { (*ext).Value };
     // `CERT_BASIC_CONSTRAINTS2_INFO` needs 4-byte alignment; a u32 buffer gives it.
     let mut buf = [0u32; 8];
-    let mut len = std::mem::size_of_val(&buf) as u32;
+    let mut len = size_of_val(&buf) as u32;
     // SAFETY: `value` describes encoded bytes owned by the certificate context;
     // `buf` is writable for `len` bytes and `&mut len` is a valid in/out pointer.
     let ok = unsafe {

@@ -1146,9 +1146,7 @@ async fn api_endorsement_from_platform(
             Err(e) => return ApiResponse::err(format!("Failed to get CVM report: {e}")),
         };
 
-        if report.runtime_claims_header.report_type
-            != azure_guest_attestation_sdk::report::CvmReportType::TdxVmReport
-        {
+        if report.runtime_claims_header.report_type != CvmReportType::TdxVmReport {
             return ApiResponse::err(format!(
                 "Not a TDX VM (detected: {:?})",
                 report.runtime_claims_header.report_type

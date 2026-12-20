@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![warn(missing_docs)]
 // Libraries log through `tracing`; only the tools write to stdout/stderr.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
@@ -87,7 +86,7 @@ static INIT_TRACING: Once = Once::new();
 /// in this newtype guarantees a flush after every formatted tracing event.
 struct FlushOnDropStderr(std::io::Stderr);
 
-impl std::io::Write for FlushOnDropStderr {
+impl Write for FlushOnDropStderr {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.0.write(buf)
     }

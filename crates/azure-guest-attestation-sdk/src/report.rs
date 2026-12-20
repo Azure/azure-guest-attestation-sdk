@@ -296,7 +296,7 @@ impl CvmAttestationReport {
         // beyond alignment, and we have verified the buffer is large enough.
         // read_unaligned handles any alignment.
         let report: CvmAttestationReport =
-            unsafe { core::ptr::read_unaligned(full.as_ptr() as *const CvmAttestationReport) };
+            unsafe { core::ptr::read_unaligned(full.as_ptr().cast::<CvmAttestationReport>()) };
         let start = size_of::<CvmAttestationReport>();
         let end = start
             .checked_add(report.runtime_claims_header.variable_data_size as usize)
@@ -359,7 +359,7 @@ mod tests {
         buf.extend_from_slice(&(json.len() as u32).to_le_bytes());
         buf.extend_from_slice(json);
         let (rep, claims) = CvmAttestationReport::parse_with_runtime_claims(&buf).expect("parse");
-        assert_eq!(rep.tee_report.len(), super::ATTESTATION_REPORT_SIZE_MAX);
+        assert_eq!(rep.tee_report.len(), ATTESTATION_REPORT_SIZE_MAX);
         let claims = claims.expect("claims should be Some");
         assert_eq!(claims.keys.len(), 1);
         assert_eq!(claims.keys[0].kid, "HCLAkPub");

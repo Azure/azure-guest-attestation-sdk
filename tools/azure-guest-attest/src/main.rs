@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+//! `azure-guest-attest`: command-line tool for Azure guest attestation.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
@@ -493,9 +495,8 @@ fn main() -> anyhow::Result<()> {
                 let var = rep.runtime_claims_header.variable_data_size as usize;
                 if var > 0 {
                     let raw_full = get_cvm_report_raw(&tpm, None)?;
-                    let fixed_len = std::mem::size_of::<
-                        azure_guest_attestation_sdk::report::CvmAttestationReport,
-                    >();
+                    let fixed_len =
+                        size_of::<azure_guest_attestation_sdk::report::CvmAttestationReport>();
                     if raw_full.len() >= fixed_len + var {
                         let tail = &raw_full[fixed_len..fixed_len + var];
                         match std::str::from_utf8(tail) {
@@ -578,7 +579,7 @@ fn main() -> anyhow::Result<()> {
                 writeln!(writer, "(AK cert NV index empty or not defined)")?;
                 return Ok(());
             }
-            let stdout_is_tty = std::io::stdout().is_terminal() && cli.out.is_none();
+            let stdout_is_tty = io::stdout().is_terminal() && cli.out.is_none();
             // If user did not pick a textual encoding and stdout is a TTY, auto-upgrade to PEM to avoid Windows console encoding issues.
             let effective_pem = pem || (stdout_is_tty && !base64 && !binary);
             if summary {
@@ -742,8 +743,12 @@ fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             let capture_chain = save_pck_pem.is_some();
-            let rendered =
-                render_td_quote(&quote_bytes, hex, pretty, ignore_signature, capture_chain)?;
+            let rendered = render_td_quote(
+                &quote_bytes,
+                TdQuoteDisplay::from_flags(hex, pretty),
+                ignore_signature,
+                capture_chain,
+            )?;
             writeln!(writer, "{}", rendered.display)?;
             if let Some(fmspc) = &rendered.fmspc {
                 writeln!(writer, "FMSPC: {}", hex::encode(fmspc))?;
@@ -1438,14 +1443,37 @@ struct RenderedTdQuote {
     signature_error: Option<String>,
 }
 
+/// How [`render_td_quote`] formats a TD quote for display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TdQuoteDisplay {
+    /// Hex-encoded raw quote bytes.
+    Hex,
+    /// Full field-by-field dump.
+    Pretty,
+    /// Short summary.
+    Summary,
+}
+
+impl TdQuoteDisplay {
+    /// Map the CLI's `--hex` / `--pretty` flags; `--hex` wins.
+    fn from_flags(hex: bool, pretty: bool) -> Self {
+        if hex {
+            Self::Hex
+        } else if pretty {
+            Self::Pretty
+        } else {
+            Self::Summary
+        }
+    }
+}
+
 fn render_td_quote(
     bytes: &[u8],
-    hex_output: bool,
-    pretty: bool,
+    display: TdQuoteDisplay,
     ignore_signature: bool,
     capture_chain: bool,
 ) -> anyhow::Result<RenderedTdQuote> {
-    if hex_output && !capture_chain {
+    if display == TdQuoteDisplay::Hex && !capture_chain {
         return Ok(RenderedTdQuote {
             display: hex::encode(bytes),
             pck_cert_chain: None,
@@ -1475,12 +1503,10 @@ fn render_td_quote(
         }
     }
 
-    let display = if hex_output {
-        hex::encode(bytes)
-    } else if pretty {
-        pretty_td_quote(&parsed)
-    } else {
-        td_quote_summary(&parsed)
+    let display = match display {
+        TdQuoteDisplay::Hex => hex::encode(bytes),
+        TdQuoteDisplay::Pretty => pretty_td_quote(&parsed),
+        TdQuoteDisplay::Summary => td_quote_summary(&parsed),
     };
 
     Ok(RenderedTdQuote {
@@ -2342,16 +2368,18 @@ mod tests {
     #[test]
     fn render_td_quote_modes() {
         let quote = minimal_tdx10_quote();
-        let hex_out = render_td_quote(&quote, true, true, false, false).expect("hex mode");
+        let hex_out = render_td_quote(&quote, TdQuoteDisplay::Hex, false, false).expect("hex mode");
         assert_eq!(hex_out.display, hex::encode(&quote));
         assert!(hex_out.pck_cert_chain.is_none());
         assert!(hex_out.signature_error.is_none());
 
-        let pretty = render_td_quote(&quote, false, true, false, false).expect("pretty mode");
+        let pretty =
+            render_td_quote(&quote, TdQuoteDisplay::Pretty, false, false).expect("pretty mode");
         assert!(pretty.display.contains("TD Quote v5"));
         assert!(pretty.signature_error.is_none());
 
-        let summary = render_td_quote(&quote, false, false, false, false).expect("summary mode");
+        let summary =
+            render_td_quote(&quote, TdQuoteDisplay::Summary, false, false).expect("summary mode");
         assert!(summary.display.contains("body_type=0x0002"));
         assert!(summary.signature_error.is_none());
     }
@@ -2485,10 +2513,11 @@ mod tests {
         // Drop the signature length field to simulate a quote without trailing signature data.
         quote.truncate(quote.len() - 4);
 
-        let err = render_td_quote(&quote, false, true, false, false).unwrap_err();
+        let err = render_td_quote(&quote, TdQuoteDisplay::Pretty, false, false).unwrap_err();
         assert!(err.to_string().contains("failed to parse TD quote"));
 
-        let summary = render_td_quote(&quote, false, false, true, false).expect("ignore signature");
+        let summary = render_td_quote(&quote, TdQuoteDisplay::Summary, true, false)
+            .expect("ignore signature");
         assert!(summary.display.contains("signature_len=0"));
         assert!(summary.signature_error.is_none());
     }
@@ -2519,7 +2548,9 @@ mod tests {
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
         // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
         // has alignment 1, and T is only a padding-free repr(C) wire struct.
-        unsafe { core::slice::from_raw_parts((value as *const T) as *const u8, size_of::<T>()) }
+        unsafe {
+            core::slice::from_raw_parts(std::ptr::from_ref::<T>(value).cast::<u8>(), size_of::<T>())
+        }
     }
 
     fn minimal_tdx10_quote() -> Vec<u8> {

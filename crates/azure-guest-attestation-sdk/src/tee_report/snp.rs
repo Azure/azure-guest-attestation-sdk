@@ -118,7 +118,7 @@ impl SnpReport {
 
 // Size check (debug only)
 const _: () = {
-    assert!(SNP_REPORT_SIZE == core::mem::size_of::<SnpReport>());
+    assert!(SNP_REPORT_SIZE == size_of::<SnpReport>());
 };
 
 #[cfg(test)]

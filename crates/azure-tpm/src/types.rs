@@ -3478,7 +3478,7 @@ mod tests {
         let mut buf = Vec::new();
         p.marshal(&mut buf);
         let mut c = 0usize;
-        let parsed = super::Tpm2bPublic::unmarshal(&buf, &mut c).expect("unmarshal public");
+        let parsed = Tpm2bPublic::unmarshal(&buf, &mut c).expect("unmarshal public");
         assert_eq!(c, buf.len());
         assert_eq!(parsed.inner.key_bits, 2048);
     }
@@ -3492,9 +3492,9 @@ mod tests {
         (4u16).marshal(&mut blob);
         blob.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
         let mut cur = 0usize;
-        let sig = super::TpmtSignature::unmarshal(&blob, &mut cur).expect("sig parse");
+        let sig = TpmtSignature::unmarshal(&blob, &mut cur).expect("sig parse");
         match sig {
-            super::TpmtSignature::Rsassa { hash_alg, ref sig } => {
+            TpmtSignature::Rsassa { hash_alg, ref sig } => {
                 assert_eq!(hash_alg, 0x000B);
                 assert_eq!(sig, &vec![0xDE, 0xAD, 0xBE, 0xEF]);
             }

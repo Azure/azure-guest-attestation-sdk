@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-#![warn(missing_docs)]
 // Libraries log through `tracing`; only the tools write to stdout/stderr.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 

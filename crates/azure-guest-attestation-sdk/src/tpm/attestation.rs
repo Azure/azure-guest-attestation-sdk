@@ -366,7 +366,7 @@ pub fn get_tee_report_and_type(
     user_data: Option<&[u8]>,
 ) -> io::Result<(Vec<u8>, crate::report::CvmReportType)> {
     let raw = get_cvm_report_raw(tpm, user_data)?;
-    let (rep, _claims) = crate::report::CvmAttestationReport::parse_with_runtime_claims(&raw)?;
+    let (rep, _claims) = CvmAttestationReport::parse_with_runtime_claims(&raw)?;
     use crate::report::{
         CvmReportType, SNP_VM_REPORT_SIZE, TDX_VM_REPORT_SIZE, VBS_VM_REPORT_SIZE,
     };

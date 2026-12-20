@@ -25,7 +25,7 @@ pub struct TdReport {
 }
 
 const _: () = {
-    assert!(TDX_REPORT_SIZE == core::mem::size_of::<TdReport>());
+    assert!(TDX_REPORT_SIZE == size_of::<TdReport>());
 };
 
 /// See `REPORTMACSTRUCT` in Table 3.31, "Intel TDX Module v1.5 ABI specification", March 2024.
@@ -202,7 +202,7 @@ pub struct TdInfoExtensionV15Ex {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<TdInfoExtensionV15Ex>() == 64);
+    assert!(size_of::<TdInfoExtensionV15Ex>() == 64);
 };
 
 impl TdReport {
@@ -214,7 +214,10 @@ impl TdReport {
             // is 64 bytes; read unaligned to avoid alignment assumptions.
             Some(unsafe {
                 core::ptr::read_unaligned(
-                    self.td_info.td_info_extension.as_ptr() as *const TdInfoExtensionV15Ex
+                    self.td_info
+                        .td_info_extension
+                        .as_ptr()
+                        .cast::<TdInfoExtensionV15Ex>(),
                 )
             })
         } else {

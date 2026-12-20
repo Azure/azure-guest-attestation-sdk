@@ -139,7 +139,7 @@ mod tests {
             .unwrap();
         #[cfg(feature = "symcrypt")]
         {
-            let rustls::pki_types::PrivateKeyDer::Sec1(sec1) = &key else {
+            let PrivateKeyDer::Sec1(sec1) = &key else {
                 panic!("SymCrypt self-signed keys are SEC1");
             };
             let pkcs8 = yasna::construct_der(|w| {

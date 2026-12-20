@@ -1218,7 +1218,7 @@ mod tests {
     // in-process reference TPM) is only available with that flag.
 
     #[cfg(vtpm_tests)]
-    fn dummy_tpm_for_parse_token() -> crate::tpm::device::Tpm {
+    fn dummy_tpm_for_parse_token() -> Tpm {
         azure_tpm_testkit::reference_tpm().expect("reference TPM for parse_token tests")
     }
 

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+//! Build script: static CRT linking for the `static` feature on Windows.
+
 fn main() {
     // When the "static" feature is enabled on Windows, enforce static CRT linking
     #[cfg(feature = "static")]

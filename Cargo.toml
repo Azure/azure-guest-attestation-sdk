@@ -87,11 +87,16 @@ azure-tpm = { path = "crates/azure-tpm" }
 # itself reported, so stale suppressions cannot accumulate.
 # ---------------------------------------------------------------------------
 [workspace.lints.rust]
+# Lint groups need a lower priority than individual lints so they apply first.
+future_incompatible = { level = "deny", priority = -2 }
+rust_2018_idioms = { level = "warn", priority = -2 }
 # Declares the custom `vtpm_tests` cfg (set via RUSTFLAGS="--cfg vtpm_tests").
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(vtpm_tests)'] }
 unsafe_op_in_unsafe_fn = "warn"
 missing_debug_implementations = "warn"
+missing_docs = "warn"
 unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 # No leftover debugging or placeholder code.
@@ -108,3 +113,19 @@ multiple_unsafe_ops_per_block = "warn"
 # Suppressions are `#[expect(..., reason = "...")]`.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+# Raw-pointer casts must state what changes (type, constness, ref -> ptr).
+ptr_as_ptr = "warn"
+ptr_cast_constness = "warn"
+ref_as_ptr = "warn"
+# Correctness / clarity lints adopted from openvmm.
+debug_assert_with_mut_call = "warn"
+filter_map_next = "warn"
+fn_params_excessive_bools = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+linkedlist = "warn"
+macro_use_imports = "warn"
+option_option = "warn"
+ref_option_ref = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+unnecessary_box_returns = "warn"

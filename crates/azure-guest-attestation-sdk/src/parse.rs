@@ -47,7 +47,7 @@ pub fn snp_report(bytes: &[u8]) -> crate::error::Result<SnpReport> {
     // SAFETY: the length check above guarantees SNP_REPORT_SIZE readable bytes,
     // `read_unaligned` imposes no alignment requirement, and SnpReport is a
     // repr(C) struct of integers and byte arrays, so every bit pattern is valid.
-    let report: SnpReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
+    let report: SnpReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast()) };
     Ok(report)
 }
 
@@ -73,7 +73,7 @@ pub fn tdx_report(bytes: &[u8]) -> crate::error::Result<TdReport> {
     // `read_unaligned` imposes no alignment requirement, and TdReport is a
     // repr(C) struct of integers, byte arrays and integer-backed bitfields, so
     // every bit pattern is valid.
-    let report: TdReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
+    let report: TdReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast()) };
     Ok(report)
 }
 
@@ -92,7 +92,7 @@ pub fn td_quote(bytes: &[u8]) -> crate::error::Result<ParsedTdQuote<'_>> {
 }
 
 /// Pretty-print a parsed TDX quote to a human-readable string.
-pub fn td_quote_pretty(quote: &ParsedTdQuote) -> String {
+pub fn td_quote_pretty(quote: &ParsedTdQuote<'_>) -> String {
     crate::tee_report::td_quote::pretty_td_quote(quote)
 }
 
@@ -113,7 +113,7 @@ pub fn vbs_report(bytes: &[u8]) -> crate::error::Result<VbsReport> {
     // `read_unaligned` imposes no alignment requirement, and VbsReport is a
     // repr(C) struct of integers, byte arrays and integer-backed bitfields, so
     // every bit pattern is valid.
-    let report: VbsReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const _) };
+    let report: VbsReport = unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast()) };
     Ok(report)
 }
 
@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn cvm_report_no_runtime_claims() {
         // Fixed-size report with variable_data_size = 0 → no claims
-        let buf = vec![0u8; core::mem::size_of::<CvmAttestationReport>()];
+        let buf = vec![0u8; size_of::<CvmAttestationReport>()];
         let (rep, claims) = cvm_report(&buf).expect("parse minimal");
         assert_eq!(
             rep.tee_report.len(),
