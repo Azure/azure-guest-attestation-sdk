@@ -93,6 +93,10 @@ rust_2018_idioms = { level = "warn", priority = -2 }
 # Declares the custom `vtpm_tests` cfg (set via RUSTFLAGS="--cfg vtpm_tests").
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(vtpm_tests)'] }
 unsafe_op_in_unsafe_fn = "warn"
+# `unsafe` must be opted into per module with
+# `#![expect(unsafe_code, reason = "...")]` (or on the narrowest item), so the
+# set of modules containing unsafe code stays explicit and reviewed.
+unsafe_code = "deny"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 unreachable_pub = "warn"

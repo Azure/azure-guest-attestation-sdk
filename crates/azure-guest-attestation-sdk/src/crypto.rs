@@ -176,6 +176,7 @@ pub(crate) fn aes_gcm_decrypt(
 }
 
 #[cfg(all(feature = "native", target_os = "windows"))]
+#[expect(unsafe_code, reason = "CNG (BCrypt) FFI for AES-GCM")]
 mod windows_cng {
     use std::io;
     use windows_sys::Win32::Security::Cryptography::{

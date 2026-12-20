@@ -208,10 +208,15 @@ const _: () = {
 impl TdReport {
     /// Interpret the 64-byte TDINFO extension as the TDX 1.5 extended
     /// (Service-TD) fields when [`ReportType::version`] is 3; otherwise `None`.
+    #[expect(
+        unsafe_code,
+        reason = "reinterpret a 64-byte array as the 64-byte plain-data extension struct"
+    )]
     pub fn td_info_extension_v15_ex(&self) -> Option<TdInfoExtensionV15Ex> {
         if self.report_mac_struct.report_type.version == 3 {
-            // Safety: the source is a 64-byte array and `TdInfoExtensionV15Ex`
-            // is 64 bytes; read unaligned to avoid alignment assumptions.
+            // SAFETY: the source is a 64-byte array and `TdInfoExtensionV15Ex`
+            // is a 64-byte plain-data struct; read_unaligned avoids alignment
+            // assumptions.
             Some(unsafe {
                 core::ptr::read_unaligned(
                     self.td_info
@@ -228,6 +233,7 @@ impl TdReport {
 
 #[cfg(test)]
 #[expect(
+    unsafe_code,
     clippy::undocumented_unsafe_blocks,
     reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
 )]

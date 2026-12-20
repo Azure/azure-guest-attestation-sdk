@@ -248,6 +248,7 @@ fn collect_windows_measured_boot_logs(
 }
 
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Win32 registry FFI to read the WBCL event log")]
 fn read_windows_wbcl_registry() -> io::Result<Option<(Vec<u8>, PathBuf)>> {
     const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Control\IntegrityServices";
     const VALUE_NAME: &str = "WBCL";
@@ -299,6 +300,7 @@ fn registry_absent_or_err<T>(status: u32) -> io::Result<Option<T>> {
 /// Read a binary value from an open registry key. `Ok(None)` if the value is
 /// absent, unreadable, or empty.
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Win32 registry FFI")]
 fn query_registry_binary(hkey: HKEY, name: &str) -> io::Result<Option<Vec<u8>>> {
     let name_wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     let mut data_len: u32 = 0;

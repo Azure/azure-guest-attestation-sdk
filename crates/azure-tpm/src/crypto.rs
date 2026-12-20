@@ -114,6 +114,7 @@ pub(crate) fn sha1_concat(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 #[cfg(all(feature = "native", target_os = "windows"))]
+#[expect(unsafe_code, reason = "CNG (BCrypt) FFI for SHA-1")]
 mod windows_cng {
     use windows_sys::Win32::Security::Cryptography::{
         BCRYPT_SHA1_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptHash,

@@ -130,6 +130,7 @@ pub fn pretty_vbs(report: &vbs::VbsReport) -> String {
 
 #[cfg(test)]
 #[expect(
+    unsafe_code,
     clippy::undocumented_unsafe_blocks,
     reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
 )]

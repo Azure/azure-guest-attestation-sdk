@@ -2545,6 +2545,7 @@ mod tests {
         }
     }
 
+    #[expect(unsafe_code, reason = "test-only byte view of a repr(C) wire struct")]
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
         // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
         // has alignment 1, and T is only a padding-free repr(C) wire struct.

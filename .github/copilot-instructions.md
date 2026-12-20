@@ -313,11 +313,16 @@ collisions when sharing a reference TPM instance (e.g. `0x0150_XXXX`).
   with `#[expect(clippy::expect_used, reason = ...)]`.  clippy only exempts
   `#[test]` fns and `#[cfg(test)]` modules — helpers in `tests/*.rs` and
   `#[cfg(all(test, vtpm_tests))]` modules need an explicit `expect`.
-- **Unsafe**: every `unsafe` block carries a `// SAFETY:` comment and holds a
+- **Unsafe**: `unsafe_code` is denied workspace-wide; opt in with
+  `#[expect(unsafe_code, reason = ...)]` on the narrowest scope (whole FFI
+  module such as `verify/crypto/windows.rs` or `device::windows`, else the
+  function / test module), placed beside the item's `#[cfg]` so it is never
+  unfulfilled on another platform.  Every `unsafe` block carries a
+  `// SAFETY:` comment and holds a
   single unsafe operation; `unsafe fn` bodies still need explicit blocks
   (`unsafe_op_in_unsafe_fn`).  Prefer RAII wrappers for FFI handles.
   injectorpp test modules use one module-level
-  `#[expect(clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
+  `#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
 - **Debug**: every public type implements `Debug`; hand-write it to redact
   secrets (e.g. TPM session `auth`).
 

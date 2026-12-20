@@ -572,6 +572,7 @@ pub fn collect_tcg_logs(os: &OsInfo) -> Vec<u8> {
 }
 
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Win32 registry FFI to read the WBCL event log")]
 fn read_windows_wbcl() -> Vec<u8> {
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
@@ -738,6 +739,7 @@ pub fn parse_token(
 
 #[cfg(test)]
 #[expect(
+    unsafe_code,
     clippy::undocumented_unsafe_blocks,
     clippy::multiple_unsafe_ops_per_block,
     reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"

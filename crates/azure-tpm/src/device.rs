@@ -224,6 +224,7 @@ mod unix {
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "TPM Base Services (TBS) FFI")]
 mod windows {
     use std::io;
     use std::sync::Mutex;

@@ -285,6 +285,10 @@ pub struct AttestationVmConfig {
 impl CvmAttestationReport {
     /// Parse a raw CVM report blob into the fixed-size header/body and optional
     /// variable-length [`RuntimeClaims`] JSON tail.
+    #[expect(
+        unsafe_code,
+        reason = "read_unaligned of the plain-data report header from a length-checked slice"
+    )]
     pub fn parse_with_runtime_claims(full: &[u8]) -> io::Result<(Self, Option<RuntimeClaims>)> {
         if full.len() < size_of::<CvmAttestationReport>() {
             return Err(io::Error::new(
@@ -292,9 +296,9 @@ impl CvmAttestationReport {
                 "buffer shorter than report",
             ));
         }
-        // Safety: CvmAttestationReport is repr(C) with no padding invariants
-        // beyond alignment, and we have verified the buffer is large enough.
-        // read_unaligned handles any alignment.
+        // SAFETY: CvmAttestationReport is a repr(C) plain-data struct, the
+        // length check above guarantees enough bytes, and read_unaligned
+        // handles any alignment.
         let report: CvmAttestationReport =
             unsafe { core::ptr::read_unaligned(full.as_ptr().cast::<CvmAttestationReport>()) };
         let start = size_of::<CvmAttestationReport>();

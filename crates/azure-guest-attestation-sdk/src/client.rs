@@ -809,6 +809,7 @@ fn build_isolation_info(
 
 #[cfg(test)]
 #[expect(
+    unsafe_code,
     clippy::undocumented_unsafe_blocks,
     clippy::multiple_unsafe_ops_per_block,
     reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"

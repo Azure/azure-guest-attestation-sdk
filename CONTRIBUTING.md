@@ -137,6 +137,11 @@ Shared rustc and clippy lints live in `[workspace.lints]` in the root
   unsafe operation. Calls inside an `unsafe fn` still need their own
   `unsafe { }` block. Prefer RAII wrappers for FFI handles. injectorpp test
   modules suppress both unsafe lints once at module level.
+- **`unsafe` is opt-in per module.** `unsafe_code` is denied workspace-wide.
+  A module that needs unsafe code declares
+  `#[expect(unsafe_code, reason = "...")]` on the narrowest scope: a whole
+  FFI module, otherwise the function or test module. Keep it next to the
+  item's own `#[cfg]` so it is never unfulfilled on another platform.
 - **Public types implement `Debug`.** Write it by hand where a field holds
   secret material (for example TPM auth values) and redact that field.
 - **Library crates do not print.** `azure-tpm` and the SDK also enable

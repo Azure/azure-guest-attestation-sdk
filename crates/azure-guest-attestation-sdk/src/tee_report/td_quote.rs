@@ -1109,6 +1109,10 @@ impl<'a> ByteCursor<'a> {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "read_unaligned of repr(C) quote wire structs from a bounds-checked slice"
+)]
 fn read_unaligned<T: Copy>(
     bytes: &[u8],
     cursor: &mut usize,
@@ -1128,6 +1132,10 @@ fn read_unaligned<T: Copy>(
     Ok(value)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "read_unaligned of repr(C) quote wire structs from an exact-size slice"
+)]
 fn read_unaligned_slice<T: Copy + Sized>(slice: &[u8]) -> T {
     debug_assert_eq!(slice.len(), size_of::<T>());
     let ptr = slice.as_ptr().cast::<T>();
@@ -1725,6 +1733,7 @@ mod tests {
         }
     }
 
+    #[expect(unsafe_code, reason = "test-only byte view of a repr(C) wire struct")]
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
         // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
         // has alignment 1, and T is only a padding-free repr(C) wire struct.

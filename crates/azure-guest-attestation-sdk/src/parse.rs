@@ -24,6 +24,11 @@
 //! # }
 //! ```
 
+#![expect(
+    unsafe_code,
+    reason = "read_unaligned of fixed-size, plain-data TEE report structs from length-checked byte slices"
+)]
+
 use crate::error::SdkError;
 use crate::report::{CvmAttestationReport, RuntimeClaims};
 use crate::tee_report::snp::SnpReport;

@@ -10,6 +10,8 @@
 //! `BCryptVerifySignature` wants `r ‖ s` at exactly the curve size, whereas
 //! OpenSSL's `BigNum` accepts any length — see [`fixed_width_be`].
 
+#![expect(unsafe_code, reason = "CNG (BCrypt) and CryptoAPI (crypt32) FFI")]
+
 use super::{DigestAlg, other};
 use base64::Engine as _;
 use core::ffi::c_void;
