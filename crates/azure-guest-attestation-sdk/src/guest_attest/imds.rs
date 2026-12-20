@@ -85,7 +85,12 @@ enum TdQuoteBodyError {
 }
 
 /// Successful IMDS `/acc/tdquote` response body.
-#[derive(Debug, Deserialize)]
+///
+/// Built from a [`serde_json::Value`] lookup rather than a derived
+/// `Deserialize`, so that only a JSON object's string `quote` field counts
+/// (a positional `["..."]` sequence is rejected) and, as with
+/// [`serde_json::Map`], the last of any duplicate `quote` fields wins.
+#[derive(Debug)]
 struct TdQuoteResponse {
     /// Base64 TD Quote; IMDS may use standard or URL-safe unpadded encoding.
     quote: String,
@@ -93,7 +98,15 @@ struct TdQuoteResponse {
 
 impl TdQuoteResponse {
     fn parse(body: &str) -> Result<Self, TdQuoteBodyError> {
-        serde_json::from_str(body).map_err(|_| TdQuoteBodyError::MissingQuote)
+        let v: serde_json::Value =
+            serde_json::from_str(body).map_err(|_| TdQuoteBodyError::MissingQuote)?;
+        let quote = v
+            .get("quote")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(TdQuoteBodyError::MissingQuote)?;
+        Ok(Self {
+            quote: quote.to_owned(),
+        })
     }
 
     fn decode(&self) -> Result<Vec<u8>, TdQuoteBodyError> {
@@ -509,6 +522,16 @@ mod tests {
     }
 
     #[test]
+    fn tdquote_success_without_quote_field_is_rejected() {
+        let (result, requests) = tdquote_with_responses(vec![(200, r#"["AQID"]"#)]);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            r#"tdquote success status but missing/invalid JSON: ["AQID"]"#
+        );
+    }
+
+    #[test]
     fn tdquote_fallback_retries_throttling_then_succeeds() {
         for throttle in [(429, "throttled"), (403, "RequestRateLimitExceeded")] {
             let (result, requests) = tdquote_with_responses(vec![
@@ -641,7 +664,7 @@ mod tests {
     #[test]
     fn tdquote_response_parse_and_decode() {
         use TdQuoteBodyError::{MissingQuote, Undecodable};
-        let cases: [(&str, Result<Vec<u8>, TdQuoteBodyError>); 7] = [
+        let cases: [(&str, Result<Vec<u8>, TdQuoteBodyError>); 10] = [
             (r#"{"quote":"AQID"}"#, Ok(vec![1, 2, 3])),
             // URL-safe, unpadded: '-' and '_' are invalid in standard base64.
             (r#"{"quote":"-_8"}"#, Ok(vec![0xfb, 0xff])),
@@ -650,6 +673,11 @@ mod tests {
             (r#"{"other":"AQID"}"#, Err(MissingQuote)),
             ("not json", Err(MissingQuote)),
             ("", Err(MissingQuote)),
+            // Only an object `quote` field counts; positional sequences do not.
+            (r#"["AQID"]"#, Err(MissingQuote)),
+            // Duplicate fields: the last value wins.
+            (r#"{"quote":"!!!","quote":"AQID"}"#, Ok(vec![1, 2, 3])),
+            (r#"{"quote":"AQID","quote":"!!!"}"#, Err(Undecodable)),
         ];
         for (body, expected) in cases {
             let actual = TdQuoteResponse::parse(body).and_then(|r| r.decode());
