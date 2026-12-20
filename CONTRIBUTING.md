@@ -138,6 +138,13 @@ Shared rustc and clippy lints live in `[workspace.lints]` in the root
   unsafe operation. Calls inside an `unsafe fn` still need their own
   `unsafe { }` block. Prefer RAII wrappers for FFI handles. injectorpp test
   modules suppress both unsafe lints once at module level.
+- **Byte-to-struct reads validate every field first.** Before
+  `read_unaligned` turns bytes into a struct, check any field that is not
+  valid for every bit pattern (enums, `bool`, `char`, references, `NonZero*`).
+  For example, `CvmAttestationReport::parse_with_runtime_claims` checks its
+  enum discriminants. The `SAFETY:` comment must say how each such field
+  was checked; "plain data" is only true when every field is an integer,
+  byte array, or bitfield.
 - **`unsafe` is opt-in per module.** `unsafe_code` is denied workspace-wide.
   A module that needs unsafe code declares
   `#[expect(unsafe_code, reason = "...")]` on the narrowest scope: a whole

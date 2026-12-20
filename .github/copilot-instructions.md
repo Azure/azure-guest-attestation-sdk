@@ -322,6 +322,10 @@ collisions when sharing a reference TPM instance (e.g. `0x0150_XXXX`).
   `// SAFETY:` comment and holds a
   single unsafe operation; `unsafe fn` bodies still need explicit blocks
   (`unsafe_op_in_unsafe_fn`).  Prefer RAII wrappers for FFI handles.
+  Before `read_unaligned`/casting bytes into a struct, validate every field
+  that is not valid for all bit patterns (enums, `bool`, `char`, references,
+  `NonZero*`), as `CvmAttestationReport::parse_with_runtime_claims` does
+  for its enum discriminants, and say so in the `SAFETY:` comment.
   injectorpp test modules use one module-level
   `#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
 - **Debug**: every public type implements `Debug`; hand-write it to redact

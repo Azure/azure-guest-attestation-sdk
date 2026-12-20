@@ -63,6 +63,20 @@ pub enum CvmReportType {
     TdxVmReport = 4,
 }
 
+impl CvmReportType {
+    /// Decode a raw wire value; `None` if it is not a known variant.
+    fn from_wire(value: u32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Invalid,
+            1 => Self::VbsVmReport,
+            2 => Self::SnpVmReport,
+            3 => Self::TvmReport,
+            4 => Self::TdxVmReport,
+            _ => return None,
+        })
+    }
+}
+
 /// Request type stored in the CVM attestation report header.
 #[repr(u32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -77,6 +91,19 @@ pub enum CvmRequestType {
     WrappedKeyRequest = 3,
 }
 
+impl CvmRequestType {
+    /// Decode a raw wire value; `None` if it is not a known variant.
+    fn from_wire(value: u32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Invalid,
+            1 => Self::KeyReleaseRequest,
+            2 => Self::AkCertRequest,
+            3 => Self::WrappedKeyRequest,
+            _ => return None,
+        })
+    }
+}
+
 /// Hash algorithm used for the `report_data` field.
 #[repr(u32)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -89,6 +116,19 @@ pub enum ReportDataHashType {
     Sha384 = 2,
     /// SHA-512.
     Sha512 = 3,
+}
+
+impl ReportDataHashType {
+    /// Decode a raw wire value; `None` if it is not a known variant.
+    fn from_wire(value: u32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Invalid,
+            1 => Self::Sha256,
+            2 => Self::Sha384,
+            3 => Self::Sha512,
+            _ => return None,
+        })
+    }
 }
 
 /// Unmeasured data used to provide transport sanity and versioning
@@ -285,9 +325,17 @@ pub struct AttestationVmConfig {
 impl CvmAttestationReport {
     /// Parse a raw CVM report blob into the fixed-size header/body and optional
     /// variable-length [`RuntimeClaims`] JSON tail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::UnexpectedEof`] if `full` is shorter than the
+    /// fixed-size report plus its declared runtime-claims tail, and
+    /// [`io::ErrorKind::InvalidData`] if the request type, report type, or
+    /// report-data hash type is not a known [`CvmRequestType`],
+    /// [`CvmReportType`], or [`ReportDataHashType`] value.
     #[expect(
         unsafe_code,
-        reason = "read_unaligned of the plain-data report header from a length-checked slice"
+        reason = "read_unaligned of the report header from a length- and discriminant-checked slice"
     )]
     pub fn parse_with_runtime_claims(full: &[u8]) -> io::Result<(Self, Option<RuntimeClaims>)> {
         if full.len() < size_of::<CvmAttestationReport>() {
@@ -296,9 +344,12 @@ impl CvmAttestationReport {
                 "buffer shorter than report",
             ));
         }
-        // SAFETY: CvmAttestationReport is a repr(C) plain-data struct, the
-        // length check above guarantees enough bytes, and read_unaligned
-        // handles any alignment.
+        Self::check_discriminants(full)?;
+        // SAFETY: CvmAttestationReport is repr(C) and the length check above
+        // guarantees enough bytes; read_unaligned handles any alignment. Its
+        // integer and byte-array fields are valid for any bit pattern, and
+        // check_discriminants has verified that the three fieldless enum
+        // fields hold known discriminants, so every field is valid.
         let report: CvmAttestationReport =
             unsafe { core::ptr::read_unaligned(full.as_ptr().cast::<CvmAttestationReport>()) };
         let start = size_of::<CvmAttestationReport>();
@@ -319,6 +370,42 @@ impl CvmAttestationReport {
         }
         let claims = serde_json::from_slice::<RuntimeClaims>(tail).ok();
         Ok((report, claims))
+    }
+
+    /// Verify that the raw request type, report type, and report-data hash
+    /// type in `full` are known enum discriminants, so that reading the
+    /// report as a [`CvmAttestationReport`] cannot produce an invalid enum.
+    ///
+    /// `full` must be at least `size_of::<CvmAttestationReport>()` bytes.
+    fn check_discriminants(full: &[u8]) -> io::Result<()> {
+        use core::mem::offset_of;
+        // Native byte order, matching how read_unaligned interprets the fields.
+        let raw = |offset: usize| u32::from_ne_bytes(core::array::from_fn(|i| full[offset + i]));
+        let unknown = |name: &str, value: u32| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unknown {name} {value}"),
+            )
+        };
+
+        let request_type = raw(offset_of!(CvmAttestationReport, report_header.request_type));
+        CvmRequestType::from_wire(request_type)
+            .ok_or_else(|| unknown("CvmRequestType", request_type))?;
+
+        let report_type = raw(offset_of!(
+            CvmAttestationReport,
+            runtime_claims_header.report_type
+        ));
+        CvmReportType::from_wire(report_type)
+            .ok_or_else(|| unknown("CvmReportType", report_type))?;
+
+        let hash_type = raw(offset_of!(
+            CvmAttestationReport,
+            runtime_claims_header.report_data_hash_type
+        ));
+        ReportDataHashType::from_wire(hash_type)
+            .ok_or_else(|| unknown("ReportDataHashType", hash_type))?;
+        Ok(())
     }
 
     /// Extract the raw runtime claims bytes from the full report blob.
@@ -479,6 +566,68 @@ mod tests {
         assert_eq!(
             rep.runtime_claims_header.variable_data_size, 0,
             "zeroed buffer should have variable_data_size = 0"
+        );
+    }
+
+    #[test]
+    fn parse_report_rejects_unknown_discriminants() {
+        use core::mem::offset_of;
+        let fields = [
+            (
+                "CvmRequestType",
+                offset_of!(CvmAttestationReport, report_header.request_type),
+            ),
+            (
+                "CvmReportType",
+                offset_of!(CvmAttestationReport, runtime_claims_header.report_type),
+            ),
+            (
+                "ReportDataHashType",
+                offset_of!(
+                    CvmAttestationReport,
+                    runtime_claims_header.report_data_hash_type
+                ),
+            ),
+        ];
+        for (name, offset) in fields {
+            for value in [7u32, u32::MAX] {
+                let mut buf = vec![0u8; size_of::<CvmAttestationReport>()];
+                buf[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+                let err = CvmAttestationReport::parse_with_runtime_claims(&buf).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{name}={value}");
+                assert_eq!(err.to_string(), format!("unknown {name} {value}"));
+            }
+        }
+    }
+
+    #[test]
+    fn parse_report_accepts_every_known_discriminant() {
+        use core::mem::offset_of;
+        let request_offset = offset_of!(CvmAttestationReport, report_header.request_type);
+        let report_offset = offset_of!(CvmAttestationReport, runtime_claims_header.report_type);
+        let hash_offset = offset_of!(
+            CvmAttestationReport,
+            runtime_claims_header.report_data_hash_type
+        );
+        let mut buf = vec![0u8; size_of::<CvmAttestationReport>()];
+        let mut set = |offset: usize, value: u32| {
+            buf[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+        };
+        set(request_offset, CvmRequestType::WrappedKeyRequest as u32);
+        set(report_offset, CvmReportType::TdxVmReport as u32);
+        set(hash_offset, ReportDataHashType::Sha512 as u32);
+        let (rep, _) = CvmAttestationReport::parse_with_runtime_claims(&buf).expect("parse");
+        assert_eq!(
+            rep.report_header.request_type,
+            CvmRequestType::WrappedKeyRequest
+        );
+        assert_eq!(
+            rep.runtime_claims_header.report_type,
+            CvmReportType::TdxVmReport
+        );
+        assert_eq!(
+            rep.runtime_claims_header.report_data_hash_type,
+            ReportDataHashType::Sha512
         );
     }
 
