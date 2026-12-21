@@ -3,9 +3,16 @@
 set -e
 
 echo "pre-commit: checking cargo fmt..."
-if ! cargo fmt -- --check 2>&1; then
+if ! cargo fmt --all -- --check 2>&1; then
     echo ""
     echo "ERROR: cargo fmt check failed. Run 'cargo fmt' and stage the changes."
+    exit 1
+fi
+
+echo "pre-commit: checking license headers..."
+if ! bash scripts/check-license-headers.sh; then
+    echo ""
+    echo "ERROR: add the MIT license header to the files listed above."
     exit 1
 fi
 

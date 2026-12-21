@@ -25,7 +25,7 @@ pub struct TdReport {
 }
 
 const _: () = {
-    assert!(TDX_REPORT_SIZE == core::mem::size_of::<TdReport>());
+    assert!(TDX_REPORT_SIZE == size_of::<TdReport>());
 };
 
 /// See `REPORTMACSTRUCT` in Table 3.31, "Intel TDX Module v1.5 ABI specification", March 2024.
@@ -202,19 +202,27 @@ pub struct TdInfoExtensionV15Ex {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<TdInfoExtensionV15Ex>() == 64);
+    assert!(size_of::<TdInfoExtensionV15Ex>() == 64);
 };
 
 impl TdReport {
     /// Interpret the 64-byte TDINFO extension as the TDX 1.5 extended
     /// (Service-TD) fields when [`ReportType::version`] is 3; otherwise `None`.
+    #[expect(
+        unsafe_code,
+        reason = "reinterpret a 64-byte array as the 64-byte plain-data extension struct"
+    )]
     pub fn td_info_extension_v15_ex(&self) -> Option<TdInfoExtensionV15Ex> {
         if self.report_mac_struct.report_type.version == 3 {
-            // Safety: the source is a 64-byte array and `TdInfoExtensionV15Ex`
-            // is 64 bytes; read unaligned to avoid alignment assumptions.
+            // SAFETY: the source is a 64-byte array and `TdInfoExtensionV15Ex`
+            // is a 64-byte plain-data struct; read_unaligned avoids alignment
+            // assumptions.
             Some(unsafe {
                 core::ptr::read_unaligned(
-                    self.td_info.td_info_extension.as_ptr() as *const TdInfoExtensionV15Ex
+                    self.td_info
+                        .td_info_extension
+                        .as_ptr()
+                        .cast::<TdInfoExtensionV15Ex>(),
                 )
             })
         } else {
@@ -224,6 +232,11 @@ impl TdReport {
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
+)]
 mod tests {
     use super::*;
     use core::mem::{align_of, size_of};

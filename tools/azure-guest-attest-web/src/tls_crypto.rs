@@ -5,8 +5,8 @@ use std::io;
 #[cfg(any(not(feature = "symcrypt"), test))]
 use std::sync::Arc;
 
-pub(crate) fn server_builder(
-) -> io::Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>> {
+pub(crate) fn server_builder()
+-> io::Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>> {
     #[cfg(feature = "symcrypt")]
     let provider = rustls_symcrypt::default_symcrypt_provider_arc();
     #[cfg(not(feature = "symcrypt"))]
@@ -25,7 +25,7 @@ pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
 
 #[cfg(feature = "symcrypt")]
 pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use symcrypt::ecc::{CurveType, EcKey, EcKeyUsage};
     let signer = SymCryptSigner::new(
         EcKey::generate_key_pair(CurveType::NistP256, EcKeyUsage::EcDsa)
@@ -55,9 +55,13 @@ pub(crate) fn self_signed(sans: Vec<String>) -> io::Result<(String, String)> {
     });
     let encoded = STANDARD.encode(sec1);
     let mut key_pem = String::from("-----BEGIN EC PRIVATE KEY-----\n");
-    for line in encoded.as_bytes().chunks(64) {
-        key_pem.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+    let mut rest = encoded.as_str();
+    while !rest.is_empty() {
+        // base64 is ASCII, so any byte offset is a char boundary.
+        let (line, tail) = rest.split_at(rest.len().min(64));
+        key_pem.push_str(line);
         key_pem.push('\n');
+        rest = tail;
     }
     key_pem.push_str("-----END EC PRIVATE KEY-----\n");
     let key_pair = rcgen::KeyPair::from_remote(Box::new(signer))
@@ -120,7 +124,7 @@ impl rcgen::RemoteKeyPair for SymCryptSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
     use std::io::{Cursor, Read, Write};
 
     #[test]
@@ -135,7 +139,7 @@ mod tests {
             .unwrap();
         #[cfg(feature = "symcrypt")]
         {
-            let rustls::pki_types::PrivateKeyDer::Sec1(sec1) = &key else {
+            let PrivateKeyDer::Sec1(sec1) = &key else {
                 panic!("SymCrypt self-signed keys are SEC1");
             };
             let pkcs8 = yasna::construct_der(|w| {

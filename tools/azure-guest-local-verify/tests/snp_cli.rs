@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+//! CLI tests that verify saved SNP reports with `azure-guest-local-verify`.
+
 #![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::{path::PathBuf, process::Command};

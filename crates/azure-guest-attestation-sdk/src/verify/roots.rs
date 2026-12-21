@@ -7,7 +7,7 @@
 //! the root — rather than trusting whatever root a caller supplies — is what
 //! anchors SEV-SNP verification to AMD.
 
-use super::crypto::{cert_from_pem, Cert};
+use super::crypto::{Cert, cert_from_pem};
 use std::io;
 
 /// ARK-Milan root. SHA-256 fingerprint:

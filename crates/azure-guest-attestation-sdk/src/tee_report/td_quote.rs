@@ -276,7 +276,10 @@ pub struct ParsedTdQuote<'a> {
 
 /// Quote body variants returned by [`parse_td_quote`].
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per quote; boxing would add an allocation for no benefit"
+)]
 pub enum TdQuoteBody<'a> {
     /// TDX Module 1.0 body.
     Tdx10(TdQuoteBodyTdx10),
@@ -368,7 +371,10 @@ pub struct TdQuoteSignature<'a> {
 
 /// Parsed certification variants found within the signature block.
 #[derive(Debug)]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per quote; boxing would add an allocation for no benefit"
+)]
 pub enum TdQuoteCertification<'a> {
     /// ECDSA auxiliary data containing QE report, auth data, and nested certs.
     EcdsaSigAux(TdQuoteEcdsaCertification<'a>),
@@ -467,7 +473,7 @@ pub fn unwrap_qgs_get_quote_response(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() < QGS_GET_QUOTE_RESP_PREFIX_SIZE {
         return None;
     }
-    let le32 = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+    let le32 = |off: usize| u32::from_le_bytes(core::array::from_fn(|i| bytes[off + i]));
     let msg_type = le32(4);
     let size = le32(8) as usize;
     let selected_id_size = le32(16) as usize;
@@ -1103,6 +1109,10 @@ impl<'a> ByteCursor<'a> {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "read_unaligned of repr(C) quote wire structs from a bounds-checked slice"
+)]
 fn read_unaligned<T: Copy>(
     bytes: &[u8],
     cursor: &mut usize,
@@ -1112,15 +1122,26 @@ fn read_unaligned<T: Copy>(
     if bytes.len() < *cursor + size {
         return Err(TdQuoteParseError::Truncated(context));
     }
-    let ptr = bytes[*cursor..*cursor + size].as_ptr() as *const T;
+    let ptr = bytes[*cursor..*cursor + size].as_ptr().cast::<T>();
+    // SAFETY: the slice above is exactly size_of::<T>() readable bytes and
+    // `read_unaligned` has no alignment requirement. This private helper is
+    // only instantiated with repr(C) quote wire structs made of integers and
+    // byte arrays, for which every bit pattern is a valid value.
     let value = unsafe { ptr::read_unaligned(ptr) };
     *cursor += size;
     Ok(value)
 }
 
+#[expect(
+    unsafe_code,
+    reason = "read_unaligned of repr(C) quote wire structs from an exact-size slice"
+)]
 fn read_unaligned_slice<T: Copy + Sized>(slice: &[u8]) -> T {
     debug_assert_eq!(slice.len(), size_of::<T>());
-    let ptr = slice.as_ptr() as *const T;
+    let ptr = slice.as_ptr().cast::<T>();
+    // SAFETY: callers pass a slice of exactly size_of::<T>() bytes (asserted in
+    // debug builds) and only instantiate T with repr(C) quote wire structs made
+    // of integers and byte arrays, for which every bit pattern is valid.
     unsafe { ptr::read_unaligned(ptr) }
 }
 
@@ -1712,8 +1733,13 @@ mod tests {
         }
     }
 
+    #[expect(unsafe_code, reason = "test-only byte view of a repr(C) wire struct")]
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
-        unsafe { core::slice::from_raw_parts((value as *const T) as *const u8, size_of::<T>()) }
+        // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
+        // has alignment 1, and T is only a padding-free repr(C) wire struct.
+        unsafe {
+            core::slice::from_raw_parts(ptr::from_ref::<T>(value).cast::<u8>(), size_of::<T>())
+        }
     }
 
     fn zero_tdx10_body() -> TdQuoteBodyTdx10 {

@@ -23,8 +23,8 @@ use azure_guest_attestation_sdk::client::{
     AttestOptions, AttestationClient, CvmEvidenceOptions, DeviceEvidenceOptions, DeviceType,
     Provider,
 };
-use azure_guest_attestation_sdk::tpm::attestation;
 use azure_guest_attestation_sdk::tpm::TpmCommandExt;
+use azure_guest_attestation_sdk::tpm::attestation;
 
 // ---------------------------------------------------------------------------
 // Helpers
