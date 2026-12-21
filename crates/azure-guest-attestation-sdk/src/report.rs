@@ -610,25 +610,38 @@ mod tests {
             runtime_claims_header.report_data_hash_type
         );
         let mut buf = vec![0u8; size_of::<CvmAttestationReport>()];
-        let mut set = |offset: usize, value: u32| {
-            buf[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
-        };
-        set(request_offset, CvmRequestType::WrappedKeyRequest as u32);
-        set(report_offset, CvmReportType::TdxVmReport as u32);
-        set(hash_offset, ReportDataHashType::Sha512 as u32);
-        let (rep, _) = CvmAttestationReport::parse_with_runtime_claims(&buf).expect("parse");
-        assert_eq!(
-            rep.report_header.request_type,
-            CvmRequestType::WrappedKeyRequest
-        );
-        assert_eq!(
-            rep.runtime_claims_header.report_type,
-            CvmReportType::TdxVmReport
-        );
-        assert_eq!(
-            rep.runtime_claims_header.report_data_hash_type,
-            ReportDataHashType::Sha512
-        );
+        for request in [
+            CvmRequestType::Invalid,
+            CvmRequestType::KeyReleaseRequest,
+            CvmRequestType::AkCertRequest,
+            CvmRequestType::WrappedKeyRequest,
+        ] {
+            buf[request_offset..request_offset + 4]
+                .copy_from_slice(&(request as u32).to_ne_bytes());
+            for report in [
+                CvmReportType::Invalid,
+                CvmReportType::VbsVmReport,
+                CvmReportType::SnpVmReport,
+                CvmReportType::TvmReport,
+                CvmReportType::TdxVmReport,
+            ] {
+                buf[report_offset..report_offset + 4]
+                    .copy_from_slice(&(report as u32).to_ne_bytes());
+                for hash in [
+                    ReportDataHashType::Invalid,
+                    ReportDataHashType::Sha256,
+                    ReportDataHashType::Sha384,
+                    ReportDataHashType::Sha512,
+                ] {
+                    buf[hash_offset..hash_offset + 4].copy_from_slice(&(hash as u32).to_ne_bytes());
+                    let (rep, _) = CvmAttestationReport::parse_with_runtime_claims(&buf)
+                        .unwrap_or_else(|e| panic!("{request:?}, {report:?}, {hash:?}: {e}"));
+                    assert_eq!(rep.report_header.request_type, request);
+                    assert_eq!(rep.runtime_claims_header.report_type, report);
+                    assert_eq!(rep.runtime_claims_header.report_data_hash_type, hash);
+                }
+            }
+        }
     }
 
     #[test]
