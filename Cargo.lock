@@ -2672,8 +2672,11 @@ dependencies = [
  "azure-guest-attestation-sdk",
  "clap",
  "reqwest",
+ "rustls",
+ "rustls-symcrypt",
  "serde",
  "serde_json",
+ "webpki-roots",
 ]
 
 [[package]]

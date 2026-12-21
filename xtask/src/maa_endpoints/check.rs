@@ -24,11 +24,7 @@ struct Failure {
 /// Probe every built-in endpoint's OpenID metadata, optionally writing a
 /// Markdown report.
 pub(super) fn run(report: Option<&Path>) -> Result<()> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("azure-guest-attestation-sdk-xtask")
-        .build()
-        .context("building HTTP client")?;
+    let client = http_client()?;
 
     let mut total = 0;
     let mut failures = Vec::new();
@@ -59,6 +55,30 @@ pub(super) fn run(report: Option<&Path>) -> Result<()> {
     }
     println!("All {total} MAA endpoints are reachable.");
     Ok(())
+}
+
+/// HTTP client using the TLS stack of the selected backend feature.
+fn http_client() -> Result<reqwest::blocking::Client> {
+    let builder = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("azure-guest-attestation-sdk-xtask");
+    // Under `symcrypt`, reqwest has no built-in TLS provider; supply a rustls
+    // config backed by SymCrypt, as the SDK does for its own clients.
+    #[cfg(feature = "symcrypt")]
+    let builder = {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let config = rustls::ClientConfig::builder_with_provider(
+            rustls_symcrypt::default_symcrypt_provider_arc(),
+        )
+        .with_safe_default_protocol_versions()
+        .context("configuring SymCrypt TLS")?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        builder.use_preconfigured_tls(config)
+    };
+    builder.build().context("building HTTP client")
 }
 
 fn probe_with_retries(client: &reqwest::blocking::Client, url: &str) -> Result<()> {

@@ -12,11 +12,37 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-azure-guest-attestation-sdk.workspace = true
 clap.workspace = true
-reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Direct path dep (not workspace-inherited) so `default-features = false`
+# takes effect: the crypto/TLS backend is chosen via this crate's features
+# below, so workspace-wide `--no-default-features --features <backend>` builds
+# select a single backend.
+azure-guest-attestation-sdk = { path = "../crates/azure-guest-attestation-sdk", default-features = false }
+# No TLS feature here: each backend feature below picks the matching one.
+reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
+
+# SymCrypt-backed rustls config for `maa-endpoints check`.
+rustls = { workspace = true, optional = true }
+rustls-symcrypt = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+
+[features]
+# Mirrors the SDK's backends. Portable pure-Rust crypto + rustls (default).
+default = ["rustcrypto"]
+rustcrypto = ["azure-guest-attestation-sdk/rustcrypto", "reqwest/rustls-tls"]
+# Platform crypto + native-tls.
+native = ["azure-guest-attestation-sdk/native", "reqwest/native-tls"]
+# SymCrypt crypto and TLS, with no other crypto provider in the graph.
+symcrypt = [
+    "azure-guest-attestation-sdk/symcrypt",
+    "reqwest/rustls-tls-manual-roots-no-provider",
+    "dep:rustls",
+    "dep:rustls-symcrypt",
+    "dep:webpki-roots",
+]
 
 [lints]
 workspace = true
