@@ -1421,12 +1421,20 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads the host filesystem; the Miri job runs with isolation enabled"
+    )]
     fn load_event_log_nonexistent_path() {
         let result = load_event_log(Some(Path::new("/nonexistent/path/to/log")));
         assert!(result.is_err());
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads the host filesystem; the Miri job runs with isolation enabled"
+    )]
     fn load_event_logs_from_temp_file() {
         use std::io::Write;
         let dir = std::env::temp_dir().join("test_event_logs");
@@ -1448,6 +1456,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads the host filesystem; the Miri job runs with isolation enabled"
+    )]
     fn load_event_logs_from_temp_dir() {
         use std::io::Write;
         let dir = std::env::temp_dir().join("test_event_logs_dir");

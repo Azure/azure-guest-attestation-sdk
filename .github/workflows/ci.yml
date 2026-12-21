@@ -358,6 +358,40 @@ jobs:
           RUSTFLAGS: --cfg vtpm_tests
 
   # --------------------------------------------------------------------------
+  # Miri: detect undefined behavior in the library unit tests, chiefly the
+  # unsafe byte-to-struct parsing of TEE reports, TD quotes and TPM data.
+  # Tests Miri cannot run (injectorpp, sockets, host filesystem/TPM access)
+  # carry #[cfg_attr(miri, ignore = "...")].  Non-blocking while it beds in.
+  # To update the toolchain, bump MIRI_TOOLCHAIN to a recent nightly that
+  # ships Miri (rustup's component history lists them).
+  # --------------------------------------------------------------------------
+  miri:
+    name: Miri
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      MIRI_TOOLCHAIN: nightly-2026-12-18
+      # Nightly-only lints must not fail a UB check; stable clippy enforces warnings.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+        with:
+          toolchain: ${{ env.MIRI_TOOLCHAIN }}
+          components: miri, rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-nextest@0.9.150
+      - run: cargo +${{ env.MIRI_TOOLCHAIN }} miri setup
+      # nextest runs each test in its own Miri process, so one failure does not
+      # hide the rest and tests run in parallel.
+      - run: cargo +${{ env.MIRI_TOOLCHAIN }} miri nextest run -p azure-tpm -p azure-guest-attestation-sdk --lib --no-fail-fast
+
+  # --------------------------------------------------------------------------
   # MSRV check (skipped on doc-only changes)
   # --------------------------------------------------------------------------
   msrv:

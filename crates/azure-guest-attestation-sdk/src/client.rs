@@ -1009,6 +1009,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn build_isolation_info_snp_auto_fetch_vcek() {
         use injectorpp::interface::injector::*;
         let mut injector = InjectorPP::new();
@@ -1040,6 +1044,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn build_isolation_info_tdx_auto_fetch_td_quote() {
         use injectorpp::interface::injector::*;
         let mut injector = InjectorPP::new();

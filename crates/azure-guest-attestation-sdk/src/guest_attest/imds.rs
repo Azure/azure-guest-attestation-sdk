@@ -408,6 +408,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses a local TCP socket, which Miri does not support")]
     fn tdquote_fallback_retries_throttling_then_succeeds() {
         for throttle in [(429, "throttled"), (403, "RequestRateLimitExceeded")] {
             let (result, requests) = tdquote_with_responses(vec![
@@ -421,6 +422,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses a local TCP socket, which Miri does not support")]
     fn tdquote_fallback_stops_after_four_throttled_attempts() {
         for throttle in [(429, "throttled"), (403, "RequestRateLimitExceeded")] {
             let mut responses = vec![(400, "unsupported encoding")];
@@ -435,6 +437,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "uses a local TCP socket, which Miri does not support")]
     fn tdquote_fallback_does_not_retry_plain_forbidden() {
         let (result, requests) =
             tdquote_with_responses(vec![(400, "unsupported encoding"), (403, "Forbidden")]);
@@ -487,6 +490,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_vcek_chain_happy_path() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -511,6 +518,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_vcek_chain_missing_fields_returns_empty() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -532,6 +543,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_vcek_chain_error_propagates() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -557,6 +572,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_vcek_chain_partial_fields() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -581,6 +600,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_region_success_trims_body() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -598,6 +621,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_region_empty_body_errors() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
@@ -620,6 +647,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn get_region_non_success_status_propagates() {
         let _guard = inject_guard();
         let mut injector = InjectorPP::new();
