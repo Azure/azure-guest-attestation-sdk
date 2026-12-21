@@ -4,4 +4,4 @@
 # matching paths.  See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 # Default owners for the entire repo
-* @AzureGuestAttestation/attestation-sdk
+* @Azure/azure-guest-attestation-sdk-maintainers
