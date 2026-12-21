@@ -10,6 +10,10 @@
 #   RUSTFLAGS="--cfg vtpm_tests" cargo vt
 
 [alias]
+# Repository maintenance tasks (see xtask/src/main.rs), e.g.
+#   cargo xtask maa-endpoints check
+xtask = "run --package xtask --"
+
 # Recommended: run all SDK tests with the reference vTPM via cargo-nextest
 # (each test runs as a separate process — fully parallel, no thread conflicts).
 # Requires: RUSTFLAGS="--cfg vtpm_tests"

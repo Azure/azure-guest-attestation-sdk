@@ -13,6 +13,11 @@
 //! api-version (`/attest/AzureGuest`, `/attest/SevSnpVm`, `/attest/TdxVm`)
 //! are appended automatically by the provider/submission layer.
 //!
+//! The commercial-cloud table is generated from Azure Resource Manager's list
+//! of default attestation providers by `cargo xtask maa-endpoints update`, and
+//! every endpoint is checked for reachability weekly in CI. The US Government
+//! table is maintained by hand.
+//!
 //! # Example
 //!
 //! Resolve from an explicit region name (offline, no network):
@@ -38,6 +43,12 @@
 
 use std::io;
 
+mod commercial;
+mod usgov;
+
+use commercial::COMMERCIAL_ENDPOINTS;
+use usgov::USGOV_ENDPOINTS;
+
 /// Default commercial-cloud MAA base URL, used when a region cannot be matched.
 ///
 /// MAA shared regional endpoints are interchangeable for guest attestation,
@@ -49,104 +60,6 @@ pub const DEFAULT_COMMERCIAL_BASE_URL: &str = "https://sharedeus.eus.attest.azur
 /// cannot be matched exactly.
 pub const DEFAULT_USGOV_BASE_URL: &str = "https://sharedugv.ugv.attest.azure.us";
 
-/// Region → shared MAA base URL for the Azure commercial cloud.
-///
-/// Keys are normalized (lowercase, no spaces).
-const COMMERCIAL_ENDPOINTS: &[(&str, &str)] = &[
-    ("australiacentral", "https://sharedcau.cau.attest.azure.net"),
-    (
-        "australiacentral2",
-        "https://sharedcau2.cau2.attest.azure.net",
-    ),
-    ("australiaeast", "https://sharedeau.eau.attest.azure.net"),
-    (
-        "australiasoutheast",
-        "https://sharedsau.sau.attest.azure.net",
-    ),
-    ("austriaeast", "https://sharedate.ate.attest.azure.net"),
-    ("brazilsouth", "https://sharedsbr.sbr.attest.azure.net"),
-    (
-        "brazilsoutheast",
-        "https://sharedsebr.sebr.attest.azure.net",
-    ),
-    ("canadacentral", "https://sharedcac.cac.attest.azure.net"),
-    ("canadaeast", "https://sharedcae.cae.attest.azure.net"),
-    ("centralindia", "https://sharedcin.cin.attest.azure.net"),
-    ("centralus", "https://sharedcus.cus.attest.azure.net"),
-    ("centraluseuap", "https://sharedcuse.cuse.attest.azure.net"),
-    ("chilecentral", "https://sharedclc.clc.attest.azure.net"),
-    ("eastasia", "https://sharedeasia.easia.attest.azure.net"),
-    ("eastus", "https://sharedeus.eus.attest.azure.net"),
-    ("eastus2", "https://sharedeus2.eus2.attest.azure.net"),
-    ("eastus2euap", "https://sharedeus2e.eus2e.attest.azure.net"),
-    ("francecentral", "https://sharedfrc.frc.attest.azure.net"),
-    ("francesouth", "https://sharedfrs.frs.attest.azure.net"),
-    ("germanynorth", "https://sharedden.den.attest.azure.net"),
-    (
-        "germanywestcentral",
-        "https://shareddewc.dewc.attest.azure.net",
-    ),
-    ("israelcentral", "https://sharedilc.ilc.attest.azure.net"),
-    ("italynorth", "https://shareditn.itn.attest.azure.net"),
-    ("japaneast", "https://sharedjpe.jpe.attest.azure.net"),
-    ("japanwest", "https://sharedjpw.jpw.attest.azure.net"),
-    (
-        "jioindiacentral",
-        "https://sharedjinc.jinc.attest.azure.net",
-    ),
-    ("jioindiawest", "https://sharedjinw.jinw.attest.azure.net"),
-    ("koreacentral", "https://sharedkrc.krc.attest.azure.net"),
-    ("koreasouth", "https://sharedkrs.krs.attest.azure.net"),
-    ("malaysiasouth", "https://sharedmys.mys.attest.azure.net"),
-    ("mexicocentral", "https://sharedmxc.mxc.attest.azure.net"),
-    ("newzealandnorth", "https://sharednzn.nzn.attest.azure.net"),
-    ("northcentralus", "https://sharedncus.ncus.attest.azure.net"),
-    ("northeurope", "https://sharedneu.neu.attest.azure.net"),
-    ("norwayeast", "https://sharednoe.noe.attest.azure.net"),
-    ("norwaywest", "https://sharednow.now.attest.azure.net"),
-    ("polandcentral", "https://sharedplc.plc.attest.azure.net"),
-    ("southafricanorth", "https://sharedsan.san.attest.azure.net"),
-    ("southafricawest", "https://sharedsaw.saw.attest.azure.net"),
-    ("southcentralus", "https://sharedscus.scus.attest.azure.net"),
-    ("southindia", "https://sharedsin.sin.attest.azure.net"),
-    (
-        "southeastasia",
-        "https://sharedsasia.sasia.attest.azure.net",
-    ),
-    ("spaincentral", "https://sharedesc.esc.attest.azure.net"),
-    ("swedencentral", "https://sharedsec.sec.attest.azure.net"),
-    ("swedensouth", "https://sharedses.ses.attest.azure.net"),
-    ("switzerlandnorth", "https://sharedswn.swn.attest.azure.net"),
-    ("switzerlandwest", "https://sharedsww.sww.attest.azure.net"),
-    ("taiwannorth", "https://sharedtwn.twn.attest.azure.net"),
-    (
-        "taiwannorthwest",
-        "https://sharedtwnw.twnw.attest.azure.net",
-    ),
-    ("uaecentral", "https://shareduaec.uaec.attest.azure.net"),
-    ("uaenorth", "https://shareduaen.uaen.attest.azure.net"),
-    ("uksouth", "https://shareduks.uks.attest.azure.net"),
-    ("ukwest", "https://sharedukw.ukw.attest.azure.net"),
-    ("westcentralus", "https://sharedwcus.wcus.attest.azure.net"),
-    ("westeurope", "https://sharedweu.weu.attest.azure.net"),
-    ("westindia", "https://sharedwin.win.attest.azure.net"),
-    ("westus", "https://sharedwus.wus.attest.azure.net"),
-    ("westus2", "https://sharedwus2.wus2.attest.azure.net"),
-    ("westus3", "https://sharedwus3.wus3.attest.azure.net"),
-];
-
-/// Region → shared MAA base URL for the Azure US Government cloud.
-///
-/// Keys are normalized (lowercase, no spaces).
-const USGOV_ENDPOINTS: &[(&str, &str)] = &[
-    ("usgovvirginia", "https://sharedugv.ugv.attest.azure.us"),
-    ("usgovarizona", "https://shareduga.uga.attest.azure.us"),
-    // USGov Texas intentionally shares the USGov Arizona MAA instance
-    // (`shareduga.uga...`), per Azure's attestation endpoint table — not a
-    // copy/paste error.
-    ("usgovtexas", "https://shareduga.uga.attest.azure.us"),
-];
-
 /// Normalize a region name to the table's key format: lowercase, no spaces.
 fn normalize_region(region: &str) -> String {
     region
@@ -156,13 +69,21 @@ fn normalize_region(region: &str) -> String {
         .collect()
 }
 
+/// Every built-in region → shared MAA base URL mapping: the Azure commercial
+/// cloud first, then Azure US Government.
+///
+/// Region names are normalized (lowercase, no spaces), as accepted by
+/// [`maa_base_url_for_region`]. Useful for listing the supported regions or
+/// checking that the shared endpoints are reachable.
+pub fn shared_endpoints() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMMERCIAL_ENDPOINTS.iter().chain(USGOV_ENDPOINTS).copied()
+}
+
 /// Look up an already-normalized region key in the built-in tables.
 fn lookup_normalized(key: &str) -> Option<&'static str> {
-    COMMERCIAL_ENDPOINTS
-        .iter()
-        .chain(USGOV_ENDPOINTS.iter())
-        .find(|(k, _)| *k == key)
-        .map(|(_, url)| *url)
+    shared_endpoints()
+        .find(|(region, _)| *region == key)
+        .map(|(_, url)| url)
 }
 
 /// Resolve an Azure region name to the shared MAA base URL for that region.
@@ -260,5 +181,30 @@ mod tests {
             maa_base_url_for_region_or_default("westus3"),
             "https://sharedwus3.wus3.attest.azure.net"
         );
+    }
+
+    #[test]
+    fn shared_endpoints_are_well_formed() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (region, url) in shared_endpoints() {
+            assert!(seen.insert(region), "duplicate region {region}");
+            assert!(
+                !region.is_empty() && normalize_region(region) == region,
+                "region {region:?} is not normalized"
+            );
+            let domain = if region.starts_with("usgov") {
+                ".attest.azure.us"
+            } else {
+                ".attest.azure.net"
+            };
+            let host = url.strip_prefix("https://").unwrap_or_default();
+            assert!(
+                host.ends_with(domain) && !host.contains('/'),
+                "{region}: {url} is not a bare https://*{domain} base URL"
+            );
+        }
+        let urls: Vec<_> = shared_endpoints().map(|(_, url)| url).collect();
+        assert!(urls.contains(&DEFAULT_COMMERCIAL_BASE_URL));
+        assert!(urls.contains(&DEFAULT_USGOV_BASE_URL));
     }
 }

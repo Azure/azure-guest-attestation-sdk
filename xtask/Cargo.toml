@@ -1,0 +1,22 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+description = "Repository maintenance tasks, run with `cargo xtask <task>`"
+publish = false
+
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+azure-guest-attestation-sdk.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

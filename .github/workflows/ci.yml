@@ -33,6 +33,7 @@ jobs:
             code:
               - 'crates/**'
               - 'tools/**'
+              - 'xtask/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'

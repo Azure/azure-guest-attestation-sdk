@@ -88,6 +88,27 @@ cargo clippy -p azure-guest-attestation-sdk -- -D warnings
 cargo fmt -- --check
 ```
 
+#### Maintenance tasks (xtask)
+
+Repository chores live in the unpublished `xtask` crate and run via the
+`cargo xtask` alias:
+
+```bash
+# Regenerate the commercial-cloud MAA endpoint table
+# (crates/azure-guest-attestation-sdk/src/endpoint/commercial.rs) from
+# Azure Resource Manager. Needs the Azure CLI and `az login`.
+cargo xtask maa-endpoints update
+
+# Check that every built-in MAA endpoint serves its OpenID metadata.
+# Needs no credentials.
+cargo xtask maa-endpoints check
+```
+
+`endpoint/commercial.rs` is generated: do not edit it by hand. The US
+Government table, `endpoint/usgov.rs`, is maintained by hand. The **MAA endpoints**
+workflow runs `check` weekly and on PRs that touch the endpoint tables, and
+opens a tracking issue when a scheduled run fails.
+
 #### vTPM Threading Model
 
 The reference TPM (`ms-tpm-20-ref`) wraps global C state that can only be
