@@ -168,6 +168,21 @@ RUSTFLAGS="--cfg vtpm_tests" cargo llvm-cov --workspace \
   --fail-under-lines 60
 ```
 
+### 2.8 Miri (Linux only, non-blocking)
+
+```bash
+RUSTFLAGS="" cargo +nightly-2026-12-18 miri nextest run \
+  -p azure-tpm -p azure-guest-attestation-sdk --lib --no-fail-fast
+```
+
+> Detects undefined behavior in the library unit tests (chiefly the
+> `unsafe` byte-to-struct parsing).  The nightly is pinned in the `miri` job
+> (`MIRI_TOOLCHAIN`); install it with
+> `rustup toolchain install nightly-2026-12-18 --component miri,rust-src`.
+> Miri runs with isolation enabled.  Tests it cannot run — injectorpp mocks,
+> sockets, host filesystem or TPM device access — must carry
+> `#[cfg_attr(miri, ignore = "<reason>")]`.
+
 ## 3. Pre-Commit Hook
 
 The hook at `.githooks/pre-commit` **must** mirror the CI clippy flags:
@@ -273,6 +288,10 @@ fn test_with_mock() {
   function** must not run in parallel.  `cargo test` may interleave them;
   `cargo nextest` gives each test its own process.
 - injectorpp supports Linux, macOS, and Windows.
+- injectorpp patches machine code, which Miri cannot interpret, so every
+  injectorpp test needs
+  `#[cfg_attr(miri, ignore = "injectorpp patches machine code, which Miri cannot interpret")]`
+  (see §2.8).
 
 ### 6.3 Thread safety
 

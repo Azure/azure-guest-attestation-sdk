@@ -451,11 +451,19 @@ mod tests {
 
     // This test only checks that open_default does not panic; it may fail if no TPM present.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "opens the host TPM device; the Miri job runs with isolation enabled"
+    )]
     fn maybe_open() {
         let _ = Tpm::open(); // Ignore result; on CI without TPM it will error.
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "opens the host TPM device; the Miri job runs with isolation enabled"
+    )]
     fn transmit_rejects_short_command() {
         // A valid TPM instance is needed to call transmit; however, validation happens
         // before dispatching to the inner transport.
@@ -468,6 +476,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "opens the host TPM device; the Miri job runs with isolation enabled"
+    )]
     fn transmit_rejects_header_size_mismatch() {
         let tpm = match test_tpm_instance() {
             Some(t) => t,
@@ -493,6 +505,10 @@ mod tests {
     //   property:   0x00000100 (TPM2_PT_FIXED)
     //   propertyCount: 0x00000001
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "opens the host TPM device; the Miri job runs with isolation enabled"
+    )]
     fn transmit_get_capability() {
         // Build command buffer
         let cmd = vec![

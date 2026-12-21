@@ -88,6 +88,17 @@ cargo clippy -p azure-guest-attestation-sdk -- -D warnings
 cargo fmt -- --check
 ```
 
+#### Miri (undefined-behavior check)
+
+CI runs the library unit tests under [Miri](https://github.com/rust-lang/miri)
+on a pinned nightly (a non-blocking Linux job). To run it locally:
+
+```bash
+rustup toolchain install nightly-2026-12-18 --component miri,rust-src
+RUSTFLAGS="" cargo +nightly-2026-12-18 miri nextest run \
+  -p azure-tpm -p azure-guest-attestation-sdk --lib --no-fail-fast
+```
+
 #### vTPM Threading Model
 
 The reference TPM (`ms-tpm-20-ref`) wraps global C state that can only be
@@ -123,6 +134,10 @@ a single TPM instance within `cargo test`.
 - Gate vTPM tests with `#[cfg(all(test, vtpm_tests))]`
 - Use **unique NV index values** (e.g. `0x0150_XXXX`) to avoid collisions
   with other tests sharing the same TPM instance
+- Mark tests that Miri cannot run with
+  `#[cfg_attr(miri, ignore = "<reason>")]`. This covers injectorpp mocks,
+  sockets, and tests that touch the host filesystem or TPM device (Miri runs
+  with isolation enabled).
 
 ### Commit Messages
 

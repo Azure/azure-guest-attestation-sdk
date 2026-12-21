@@ -800,6 +800,10 @@ mod tests {
 
     // OsInfo
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads the host filesystem; the Miri job runs with isolation enabled"
+    )]
     fn os_info_detect() {
         let result = OsInfo::detect();
         #[cfg(target_os = "linux")]
@@ -1520,6 +1524,10 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "reads the host filesystem; the Miri job runs with isolation enabled"
+    )]
     fn collect_tcg_logs_linux_returns_bytes_or_empty() {
         let os = OsInfo {
             os_type: "Linux".into(),
@@ -1742,6 +1750,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn build_tee_only_payload_snp_auto_fetch_vcek() {
         use crate::client::CvmEvidence;
         use crate::report::CvmReportType;
@@ -1770,6 +1782,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "injectorpp patches machine code, which Miri cannot interpret"
+    )]
     fn build_tee_only_payload_tdx_auto_fetch_td_quote() {
         use crate::client::CvmEvidence;
         use crate::report::CvmReportType;
