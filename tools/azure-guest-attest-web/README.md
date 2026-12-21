@@ -156,17 +156,19 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/guest-attest `
 > **Tip:** For HTTPS with a self-signed cert, add `-k` to `curl` or
 > `-SkipCertificateCheck` to `Invoke-RestMethod`.
 
-## Static Build (Windows)
-
-Produce a self-contained binary with no MSVC runtime dependencies:
+## Windows CRT linking
 
 ### MSVC toolchain
 
 ```powershell
-$env:RUSTFLAGS = "-Ctarget-feature=+crt-static"
-cargo build -p azure-guest-attest-web --features static --release
-Remove-Item Env:RUSTFLAGS
+cargo build -p azure-guest-attest-web --release
 ```
+
+For builds from this repository, the [workspace Cargo configuration](../../.cargo/config.toml)
+links the MSVC CRT statically by default; `--features static` is not needed.
+See the [CLI build documentation](../azure-guest-attest/BUILDING.md#static-crt-build-windows-msvc) for
+override precedence and how to opt out. Static CRT linking does not eliminate
+other runtime dependencies, such as the [SymCrypt DLL](../../doc/symcrypt.md).
 
 ### GNU / MinGW toolchain
 
@@ -174,7 +176,10 @@ Remove-Item Env:RUSTFLAGS
 cargo build -p azure-guest-attest-web --features static --release
 ```
 
-The `build.rs` script automatically adds `-static` and `-static-libgcc`.
+For Windows GNU builds, the web tool's `static` feature makes
+[`build.rs`](build.rs) pass `-static` and `-static-libgcc` to the linker.
+This feature is specific to the web tool; it does not guarantee that all native
+dependencies are statically linked.
 
 ## Architecture
 
