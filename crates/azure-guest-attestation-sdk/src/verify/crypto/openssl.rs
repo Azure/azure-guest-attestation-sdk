@@ -3,13 +3,13 @@
 
 //! OpenSSL implementation of the [`super`] crypto interface (Linux).
 
-use super::{other, DigestAlg};
+use super::{DigestAlg, other};
 use openssl::bn::BigNum;
 use openssl::ecdsa::EcdsaSig;
-use openssl::hash::{hash, MessageDigest};
+use openssl::hash::{MessageDigest, hash};
 use openssl::stack::Stack;
 use openssl::x509::store::X509StoreBuilder;
-use openssl::x509::{X509StoreContext, X509VerifyResult, X509};
+use openssl::x509::{X509, X509StoreContext, X509VerifyResult};
 use std::io;
 
 /// An X.509 certificate handle.

@@ -19,5 +19,5 @@ mod roots;
 pub mod snp;
 pub mod tdx;
 
-pub use snp::{verify_snp_report, SnpMeasurements, SnpVerifyPolicy, SnpVerifyResult};
-pub use tdx::{verify_td_quote, TdxMeasurements, TdxVerifyPolicy, TdxVerifyResult};
+pub use snp::{SnpMeasurements, SnpVerifyPolicy, SnpVerifyResult, verify_snp_report};
+pub use tdx::{TdxMeasurements, TdxVerifyPolicy, TdxVerifyResult, verify_td_quote};

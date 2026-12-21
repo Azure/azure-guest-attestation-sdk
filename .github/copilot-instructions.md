@@ -93,6 +93,7 @@ constraints (§4), and the CI contract (§2).  Never delegate those.
 |------|-------|
 | Language | Rust (edition 2021) |
 | MSRV | **1.90** — every change must compile on Rust 1.90 |
+| CI toolchain | CI and release workflows pin **Rust 1.100.1** (`RUST_TOOLCHAIN` / `RUSTUP_TOOLCHAIN` in each workflow; MSRV job uses 1.90). Local toolchains are not pinned — a newer local clippy may report lints CI does not. Bump the pin deliberately, in all workflows at once. |
 | Workspace members | `crates/azure-tpm` (TPM crate), `crates/azure-guest-attestation-sdk` (SDK), `tools/azure-guest-attest` (CLI), `tools/azure-guest-attest-web` (Web tool), `tools/azure-guest-local-verify` (offline verification CLI), `tools/azure-tpm-tool` (TPM operations CLI). `crates/azure-tpm-testkit` is **excluded** from the workspace (reference-TPM test harness, not published). |
 | CI | `.github/workflows/ci.yml` — runs on **both** `ubuntu-latest` and `windows-latest` |
 | Pre-commit hook | `.githooks/pre-commit` — must mirror CI flags exactly |
@@ -107,12 +108,15 @@ Every commit **must** pass all of the following before push.  These are the
 > non-code files (markdown, scripts, etc.).  Push to `main` always runs
 > everything.  The `fmt` job always runs.  Code paths that trigger the full
 > suite: `crates/**`, `tools/**`, `Cargo.toml`, `Cargo.lock`,
-> `rust-toolchain.toml`, `.github/workflows/ci.yml`.
+> `rust-toolchain.toml`, `clippy.toml`, `.cargo/config.toml`,
+> `.config/nextest.toml`, `.github/workflows/ci.yml`.  When adding a file
+> that changes how cargo, clippy, or nextest behaves, add it to this filter.
 
-### 2.1 Format
+### 2.1 Format and license headers
 
 ```bash
 cargo fmt --all -- --check
+bash scripts/check-license-headers.sh
 ```
 
 ### 2.2 Clippy (runs on Linux AND Windows)
@@ -191,8 +195,8 @@ The hook at `.githooks/pre-commit` **must** mirror the CI clippy flags:
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-If you edit the hook, keep it in sync with §2.2 above.  Never add
-`--all-features` to the hook.
+If you edit the hook, keep it in sync with §2.1 and §2.2 above (it also runs
+`scripts/check-license-headers.sh`).  Never add `--all-features` to the hook.
 
 ## 4. Cross-Platform Rules
 
@@ -203,7 +207,7 @@ CI tests on **both Linux and Windows**.  Every change must work on both.
 | No Unix-only paths | Use `std::path` / `std::env::consts::OS` — never hardcode `/dev/...` outside `#[cfg(unix)]` |
 | No Unix-only APIs | `io::Error::other()` requires Rust ≥ 1.74 — OK for MSRV 1.90 |
 | Windows `#[cfg]` | Windows-specific code must be gated with `#[cfg(target_os = "windows")]` |
-| Line endings | The repo uses LF (`.gitattributes`). Don't introduce CRLF. |
+| Line endings | LF everywhere: `.gitattributes` (`* text=auto eol=lf`) plus `rustfmt.toml` (`newline_style = "Unix"`). Don't introduce CRLF. `*.pem` is `-text` so pinned trust anchors are never rewritten. |
 | Dev-dependencies | Must compile on **all** CI platforms (Linux + Windows). If a dev-dep is platform-specific, gate its usage with `#[cfg(...)]` |
 
 ## 5. Reference-TPM Harness (`--cfg vtpm_tests`)
@@ -314,6 +318,43 @@ collisions when sharing a reference TPM instance (e.g. `0x0150_XXXX`).
   ```
 - Rustdoc comments on all public items.
 - Use `tracing::info!` / `tracing::debug!` (not `println!`) for diagnostics.
+  The library crates (`azure-tpm`, SDK) enforce this with
+  `clippy::print_stdout` / `clippy::print_stderr`.
+- **Lints** are defined once in root `Cargo.toml` `[workspace.lints]` (every
+  member has `[lints] workspace = true`); options live in `clippy.toml`.
+  Do not add per-crate lint tables; add crate-specific lints as `#![warn]` in
+  the crate root.
+- **Suppressions**: `#[expect(lint, reason = "...")]` only — `#[allow]` is
+  itself a lint error.  Scope it as narrowly as possible; use
+  `#[cfg_attr(<cfg>, expect(...))]` when a lint fires only on some
+  platforms/features (an unfulfilled `expect` is a warning, so CI catches a
+  mismatch).
+- **No implicit panics** outside tests (`unwrap`/`expect`/`panic!`/`todo!`/
+  `unimplemented!`/`dbg!`).  Return an error; keep a panic only where an
+  error would break a public API, documented under `# Panics` and marked
+  with `#[expect(clippy::expect_used, reason = ...)]`.  clippy only exempts
+  `#[test]` fns and `#[cfg(test)]` modules — helpers in `tests/*.rs` and
+  `#[cfg(all(test, vtpm_tests))]` modules need an explicit `expect`.
+- **Unsafe**: `unsafe_code` is denied workspace-wide; opt in with
+  `#[expect(unsafe_code, reason = ...)]` on the narrowest scope (whole FFI
+  module such as `verify/crypto/windows.rs` or `device::windows`, else the
+  function / test module), placed beside the item's `#[cfg]` so it is never
+  unfulfilled on another platform.  Every `unsafe` block carries a
+  `// SAFETY:` comment and holds a
+  single unsafe operation; `unsafe fn` bodies still need explicit blocks
+  (`unsafe_op_in_unsafe_fn`).  Prefer RAII wrappers for FFI handles.
+  Before `read_unaligned`/casting bytes into a struct, validate every field
+  that is not valid for all bit patterns (enums, `bool`, `char`, references,
+  `NonZero*`), as `CvmAttestationReport::parse_with_runtime_claims` does
+  for its enum discriminants, and say so in the `SAFETY:` comment.
+  injectorpp test modules use one module-level
+  `#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block, reason = ...)]`.
+- **Debug**: every public type implements `Debug`; hand-write it to redact
+  secrets (e.g. TPM session `auth`).
+- **HTTP clients** must come from `crypto::http_client_builder()` (it installs
+  the backend's TLS provider, e.g. SymCrypt); `clippy.toml`
+  `disallowed-methods` bans direct `reqwest` client construction and
+  `canonicalize` (use `std::path::absolute`).
 
 ## 8. Git Workflow
 

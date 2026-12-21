@@ -128,7 +128,10 @@ impl TpmError {
     }
 
     /// Create an unmarshal error.
-    #[allow(dead_code)] // will be used as call sites migrate from io::Error
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used as call sites migrate from io::Error")
+    )]
     pub(crate) fn unmarshal(context: impl Into<String>) -> Self {
         TpmError::Unmarshal {
             context: context.into(),
@@ -136,7 +139,10 @@ impl TpmError {
     }
 
     /// Create a validation error.
-    #[allow(dead_code)] // will be used as call sites migrate from io::Error
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used as call sites migrate from io::Error")
+    )]
     pub(crate) fn validation(message: impl Into<String>) -> Self {
         TpmError::Validation {
             message: message.into(),

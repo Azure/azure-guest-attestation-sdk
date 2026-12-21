@@ -13,8 +13,8 @@
 use super::crypto::{self, Cert, DigestAlg};
 use super::roots;
 use crate::tee_report::td_quote::{
-    parse_td_quote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
-    TD_QUOTE_HEADER_V4_SIZE, TD_QUOTE_HEADER_V5_SIZE,
+    TD_QUOTE_HEADER_V4_SIZE, TD_QUOTE_HEADER_V5_SIZE, TdQuoteBody, TdQuoteCertification,
+    TdQuoteEcdsaNestedCertification, parse_td_quote,
 };
 use std::io;
 
@@ -32,7 +32,7 @@ fn strip_qgs_envelope(bytes: &[u8]) -> &[u8] {
     if bytes.len() < QGS_GET_QUOTE_RESP_PREFIX {
         return bytes;
     }
-    let le32 = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    let le32 = |o: usize| u32::from_le_bytes(core::array::from_fn(|i| bytes[o + i]));
     if le32(4) != QGS_TYPE_GET_QUOTE_RESP || le32(8) as usize != bytes.len() {
         return bytes;
     }
@@ -146,7 +146,7 @@ pub(crate) fn verify_td_quote_with_roots(
         _ => {
             return Err(io::Error::other(
                 "TD quote missing ECDSA certification data",
-            ))
+            ));
         }
     };
 
@@ -193,7 +193,7 @@ pub(crate) fn verify_td_quote_with_roots(
         TdQuoteBody::Unknown { body_type, .. } => {
             return Err(io::Error::other(format!(
                 "unsupported TD quote body type 0x{body_type:04x}"
-            )))
+            )));
         }
     };
     let measurements = TdxMeasurements {

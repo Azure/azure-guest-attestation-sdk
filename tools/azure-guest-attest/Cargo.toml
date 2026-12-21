@@ -37,3 +37,6 @@ rustcrypto = ["azure-guest-attestation-sdk/rustcrypto"]
 native = ["azure-guest-attestation-sdk/native"]
 symcrypt = ["azure-guest-attestation-sdk/symcrypt"]
 with-x509 = ["x509-parser"]
+
+[lints]
+workspace = true
