@@ -30,7 +30,9 @@ pub(super) fn run(subscription: Option<String>) -> Result<()> {
     );
     let mut commercial = BTreeMap::new();
     loop {
-        let page = parse_default_providers(&az(&["rest", "--method", "get", "--url", &url])?)?;
+        let page = parse_default_providers(&az(&[
+            "rest", "--method", "get", "--url", &url, "--output", "json",
+        ])?)?;
         for skipped in &page.skipped {
             eprintln!("warning: skipping {skipped}");
         }
