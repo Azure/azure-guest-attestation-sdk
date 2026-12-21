@@ -4,7 +4,7 @@
 
 The Azure Guest Attestation SDK is a Rust library for guest attestation on Azure. It supports **Confidential VMs** (Intel TDX, AMD SEV-SNP, VBS) and **TrustedLaunch** VMs.
 
-The SDK is organized as a Cargo workspace with five members:
+The SDK is organized as a Cargo workspace with six members:
 
 | Crate | Purpose |
 |-------|--------|
@@ -12,6 +12,7 @@ The SDK is organized as a Cargo workspace with five members:
 | `azure-guest-attestation-sdk` | Core library — Azure-specific attestation (AK management, CVM reports, TEE parsing, MAA workflows). Depends on `azure-tpm`. |
 | `azure-guest-attest` | CLI tool — exercises the SDK for testing and diagnostics |
 | `azure-guest-attest-web` | Web UI — browser-based interactive attestation tool (axum + HTML/JS) |
+| `azure-guest-local-verify` | CLI tool — verifies SNP and TDX attestation evidence offline |
 | `azure-tpm-tool` | CLI tool — low-level TPM 2.0 operations (PCR, NV, keys, event log, quotes) using `azure-tpm` directly |
 
 ## Layered API
@@ -87,7 +88,10 @@ crates/azure-guest-attestation-sdk/src/
 ├── lib.rs            # Crate root — module declarations, re-exports, tracing init
 ├── client.rs         # AttestationClient, Provider, options & result types
 ├── cose.rs           # Minimal COSE_Sign1 parser (RFC 9052) — no external CBOR crate
+├── crypto.rs         # AES-GCM backend for token decryption
 ├── endorsement.rs    # ThimClient — TDX endorsement retrieval from Azure THIM
+├── endpoint.rs       # MAA regional endpoint selection
+├── error.rs          # SDK error types
 ├── parse.rs          # Stateless parsing functions (no TPM / network)
 ├── guest_attest/
 │   ├── mod.rs        # Attestation types, payload builders, TCG log collection
@@ -96,10 +100,23 @@ crates/azure-guest-attestation-sdk/src/
 ├── report.rs         # CvmAttestationReport, CvmReportType, RuntimeClaims
 ├── tee_report/
 │   ├── mod.rs        # Pretty-print dispatchers
+│   ├── fmspc_resolver.rs # FMSPC resolution for TDX endorsements
 │   ├── snp.rs        # AMD SEV-SNP report structures
 │   ├── tdx.rs        # Intel TDX report structures (TDREPORT_STRUCT)
 │   ├── td_quote.rs   # TDX quote v4/v5 parser
 │   └── vbs.rs        # VBS report structures
+├── verify/           # Offline SNP/TDX verification (feature-gated)
+│   ├── crypto/       # Backend-neutral crypto interface and implementations
+│   │   ├── mod.rs
+│   │   ├── openssl.rs
+│   │   ├── symcrypt.rs
+│   │   └── windows.rs
+│   ├── snp/
+│   │   └── vcek.rs   # VCEK leaf-role and report-binding checks (requires an already chain-verified VCEK)
+│   ├── mod.rs
+│   ├── roots.rs      # Pinned AMD and Intel roots
+│   ├── snp.rs        # SNP verification: VCEK chain to pinned AMD root (establishes trust), report signature, then vcek checks
+│   └── tdx.rs        # TDX quote and certificate-chain verification
 └── tpm/
     ├── mod.rs         # Re-exports from azure-tpm + attestation module
     └── attestation.rs # Azure-specific: AK management, CVM reports, PCR quotes, ephemeral keys
