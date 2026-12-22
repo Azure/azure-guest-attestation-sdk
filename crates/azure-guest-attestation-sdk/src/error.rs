@@ -124,12 +124,16 @@ impl From<io::Error> for SdkError {
     fn from(err: io::Error) -> Self {
         // If the inner error is a TpmError, promote it to the Tpm variant
         // so callers can match on it directly.
-        if err.get_ref().is_some_and(|inner| inner.is::<TpmError>()) {
-            let inner = err.into_inner().expect("just checked");
-            let tpm_err = inner.downcast::<TpmError>().expect("just checked");
-            return Self::Tpm(*tpm_err);
+        if !err.get_ref().is_some_and(|inner| inner.is::<TpmError>()) {
+            return Self::Io(err);
         }
-        Self::Io(err)
+        let kind = err.kind();
+        match err.into_inner().map(|inner| inner.downcast::<TpmError>()) {
+            Some(Ok(tpm_err)) => Self::Tpm(*tpm_err),
+            // Unreachable after the check above; rebuild rather than panic.
+            Some(Err(inner)) => Self::Io(io::Error::new(kind, inner)),
+            None => Self::Io(io::Error::from(kind)),
+        }
     }
 }
 

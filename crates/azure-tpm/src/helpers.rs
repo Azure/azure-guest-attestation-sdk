@@ -1,15 +1,17 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Internal implementation — documentation deferred.
-#![allow(missing_docs)]
+#![expect(
+    missing_docs,
+    reason = "internal implementation; documentation deferred"
+)]
 
 use crate::error::TpmError;
-use crate::types::TpmCommandCode;
-use crate::types::TpmMarshal;
 use crate::types::TPM_RS_PW;
 use crate::types::TPM_ST_NO_SESSIONS;
 use crate::types::TPM_ST_SESSIONS;
+use crate::types::TpmCommandCode;
+use crate::types::TpmMarshal;
 use std::io;
 
 pub fn build_header_no_sessions(code: TpmCommandCode, out: &mut Vec<u8>) {
@@ -52,6 +54,14 @@ where
 /// Each slice in `session_auths` is the authValue (may be empty) for the corresponding authorized handle.
 /// The number of password sessions should match the number of authorized handles for the command,
 /// but this function does not enforce semantic correctness beyond encoding.
+///
+/// # Panics
+///
+/// Panics if the summed session sizes overflow `u32` (far beyond any TPM limit).
+#[expect(
+    clippy::expect_used,
+    reason = "overflow needs >4 GiB of auth data; encoding a wrong size would be worse"
+)]
 pub fn build_command_pw_sessions<F>(
     code: TpmCommandCode,
     handles: &[u32],
@@ -103,8 +113,27 @@ pub struct SessionEntry<'a> {
     pub attrs: u8,      // sessionAttributes bitfield
 }
 
+// Manual impl: `auth` may hold an authValue or HMAC, so only its length is shown.
+impl std::fmt::Debug for SessionEntry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionEntry")
+            .field("handle", &format_args!("{:#010x}", self.handle))
+            .field("auth_len", &self.auth.len())
+            .field("attrs", &format_args!("{:#04x}", self.attrs))
+            .finish()
+    }
+}
+
 /// Build a TPM command with arbitrary pre-existing session handles (e.g., policy session) plus optional auth bytes.
 /// Caller is responsible for ensuring the session handles are valid and bound to the required policy or auth state.
+///
+/// # Panics
+///
+/// Panics if the summed session sizes overflow `u32` (far beyond any TPM limit).
+#[expect(
+    clippy::expect_used,
+    reason = "overflow needs >4 GiB of auth data; encoding a wrong size would be worse"
+)]
 pub fn build_command_custom_sessions<F>(
     code: TpmCommandCode,
     handles: &[u32],
@@ -183,10 +212,10 @@ fn decode_tpm_rc(rc: u32) -> String {
 
     // Format bit (bit 7)
     let is_format1 = (rc & 0x80) != 0; // TPM_RC_FMT1
-                                       // Parameter / session / handle indicator bits
+    // Parameter / session / handle indicator bits
     let is_session = (rc & 0x800) != 0; // TPM_RC_S (bit 11)
     let is_handle = (rc & 0x100) != 0; // TPM_RC_H (bit 8)
-                                       // If format1 and neither session nor handle bits set => parameter code
+    // If format1 and neither session nor handle bits set => parameter code
     let is_parameter = is_format1 && !is_session && !is_handle;
     let index = if is_format1 {
         ((rc >> 8) & 0x7) as u8
@@ -286,7 +315,7 @@ pub fn hex_fmt(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::error::TpmError;
-    use crate::types::{TpmCommandCode, TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS};
+    use crate::types::{TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS, TpmCommandCode};
 
     // -----------------------------------------------------------------------
     // hex_fmt tests

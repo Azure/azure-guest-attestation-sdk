@@ -46,3 +46,6 @@ rustcrypto = ["azure-guest-attestation-sdk/rustcrypto", "rustls/ring", "rcgen/ri
 native = ["azure-guest-attestation-sdk/native", "rustls/ring", "rcgen/ring", "rcgen/crypto"]
 symcrypt = ["azure-guest-attestation-sdk/symcrypt", "dep:symcrypt", "dep:rustls-symcrypt", "dep:yasna"]
 static = []
+
+[lints]
+workspace = true

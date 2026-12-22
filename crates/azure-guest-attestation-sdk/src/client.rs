@@ -255,6 +255,7 @@ pub struct DeviceEvidence {
 /// Owns the TPM connection internally. Create one via [`AttestationClient::new`]
 /// and call methods to collect evidence, endorsements, build reports, or perform
 /// end-to-end attestation.
+#[derive(Debug)]
 pub struct AttestationClient {
     tpm: Tpm,
 }
@@ -807,6 +808,12 @@ fn build_isolation_info(
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"
+)]
 mod tests {
     use super::*;
     use std::io;
@@ -932,7 +939,7 @@ mod tests {
     #[test]
     fn build_isolation_info_snp_with_endorsement() {
         let evidence = CvmEvidence {
-            report_type: report::CvmReportType::SnpVmReport,
+            report_type: CvmReportType::SnpVmReport,
             tee_report: vec![0xAA; report::SNP_VM_REPORT_SIZE],
             runtime_claims: None,
             runtime_data: vec![0xCC; 64],
@@ -963,7 +970,7 @@ mod tests {
     fn build_isolation_info_tdx_with_platform_quote() {
         let td_quote = vec![0xBB; 256];
         let evidence = CvmEvidence {
-            report_type: report::CvmReportType::TdxVmReport,
+            report_type: CvmReportType::TdxVmReport,
             tee_report: vec![0xAA; report::TDX_VM_REPORT_SIZE],
             runtime_claims: None,
             runtime_data: vec![0xEE; 32],
@@ -983,7 +990,7 @@ mod tests {
     #[test]
     fn build_isolation_info_unsupported_report_type_returns_error() {
         let evidence = CvmEvidence {
-            report_type: report::CvmReportType::VbsVmReport,
+            report_type: CvmReportType::VbsVmReport,
             tee_report: vec![],
             runtime_claims: None,
             runtime_data: vec![],
@@ -1025,7 +1032,7 @@ mod tests {
         }
 
         let evidence = CvmEvidence {
-            report_type: report::CvmReportType::SnpVmReport,
+            report_type: CvmReportType::SnpVmReport,
             tee_report: vec![0xAA; report::SNP_VM_REPORT_SIZE],
             runtime_claims: None,
             runtime_data: vec![0xCC; 64],
@@ -1060,7 +1067,7 @@ mod tests {
         }
 
         let evidence = CvmEvidence {
-            report_type: report::CvmReportType::TdxVmReport,
+            report_type: CvmReportType::TdxVmReport,
             tee_report: vec![0xAA; report::TDX_VM_REPORT_SIZE],
             runtime_claims: None,
             runtime_data: vec![0xEE; 32],
@@ -1172,7 +1179,7 @@ mod tests {
     #[test]
     fn cvm_evidence_debug_format() {
         let ev = CvmEvidence {
-            report_type: report::CvmReportType::SnpVmReport,
+            report_type: CvmReportType::SnpVmReport,
             tee_report: vec![0xAA],
             runtime_claims: None,
             runtime_data: vec![],
@@ -1185,14 +1192,14 @@ mod tests {
     #[test]
     fn cvm_evidence_clone() {
         let ev = CvmEvidence {
-            report_type: report::CvmReportType::TdxVmReport,
+            report_type: CvmReportType::TdxVmReport,
             tee_report: vec![1, 2],
             runtime_claims: None,
             runtime_data: vec![3, 4],
             platform_quote: vec![5],
         };
         let ev2 = ev.clone();
-        assert_eq!(ev2.report_type, report::CvmReportType::TdxVmReport);
+        assert_eq!(ev2.report_type, CvmReportType::TdxVmReport);
         assert_eq!(ev2.tee_report, vec![1, 2]);
         assert_eq!(ev2.platform_quote, vec![5]);
     }

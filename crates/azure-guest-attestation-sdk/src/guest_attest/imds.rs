@@ -11,8 +11,8 @@
 //! - [`ImdsClient::get_td_quote`]   — Intel TDX TD Quote.
 
 use reqwest::blocking::Client;
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::io;
 use std::time::Duration;
 
@@ -50,8 +50,8 @@ enum ReportEncoding {
 
 impl ReportEncoding {
     fn encode(self, report: &[u8]) -> String {
-        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         use base64::Engine;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         match self {
             Self::Standard => STANDARD.encode(report),
             Self::UrlSafe => URL_SAFE_NO_PAD.encode(report),
@@ -110,8 +110,8 @@ impl TdQuoteResponse {
     }
 
     fn decode(&self) -> Result<Vec<u8>, TdQuoteBodyError> {
-        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         use base64::Engine;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         STANDARD
             .decode(&self.quote)
             .or_else(|_| URL_SAFE_NO_PAD.decode(&self.quote))
@@ -191,6 +191,7 @@ fn region_from_text(body: &str) -> io::Result<String> {
 /// (SNP VCEK chain + TDX quote).
 ///
 /// Network errors are mapped to [`io::Error`].
+#[derive(Debug)]
 pub struct ImdsClient {
     http: Client,
 }
@@ -208,6 +209,10 @@ impl ImdsClient {
     ///
     /// Panics if the HTTP client cannot be initialized. There is no untimed
     /// fallback and no fallback to another cryptographic backend.
+    #[expect(
+        clippy::expect_used,
+        reason = "documented # Panics contract of an infallible public constructor"
+    )]
     pub fn new() -> Self {
         // Connect timeout fails fast when the metadata IP is unroutable;
         // the longer overall timeout accommodates TD Quote generation on Azure.
@@ -343,7 +348,9 @@ impl ImdsClient {
             )));
         }
 
-        Err(io::Error::other(format!("tdquote failed (std status {status_std}, fallback status {status_url}) std_body='{text_std}' fallback_body='{text_url}'")))
+        Err(io::Error::other(format!(
+            "tdquote failed (std status {status_std}, fallback status {status_url}) std_body='{text_std}' fallback_body='{text_url}'"
+        )))
     }
 
     /// POST the report to the IMDS `/acc/tdquote` endpoint using `encoding`,
@@ -390,6 +397,12 @@ impl Default for ImdsClient {
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"
+)]
 mod tests {
     use super::*;
     use injectorpp::interface::injector::*;
@@ -435,8 +448,8 @@ mod tests {
     ) -> (io::Result<Vec<u8>>, Vec<String>) {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -506,8 +519,8 @@ mod tests {
         let result = client.fetch_td_quote_http(&report);
         finished.store(true, Ordering::Release);
         let requests = server.join().unwrap();
-        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         use base64::Engine;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
         assert_eq!(requests[0], STANDARD.encode(&report));
         let fallback_report = URL_SAFE_NO_PAD.encode(&report);
         assert!(requests.iter().skip(1).all(|body| body == &fallback_report));

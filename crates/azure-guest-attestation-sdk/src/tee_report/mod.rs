@@ -12,12 +12,12 @@ pub mod vbs;
 pub mod fmspc_resolver;
 
 pub use fmspc_resolver::{
-    FmspcResolver, TcbInfoResponse, TeeKind, AZURE_THIM_GLOBAL_BASE_URL, INTEL_PCS_V4_BASE_URL,
+    AZURE_THIM_GLOBAL_BASE_URL, FmspcResolver, INTEL_PCS_V4_BASE_URL, TcbInfoResponse, TeeKind,
 };
 pub use td_quote::{
-    parse_td_quote, parse_td_quote_with_options, pretty_td_quote as pretty_td_quote_v5,
-    FmspcExtractError, ParsedTdQuote, TdQuoteBody, TdQuoteParseError, TdQuoteSignatureMode,
-    FMSPC_LEN,
+    FMSPC_LEN, FmspcExtractError, ParsedTdQuote, TdQuoteBody, TdQuoteParseError,
+    TdQuoteSignatureMode, parse_td_quote, parse_td_quote_with_options,
+    pretty_td_quote as pretty_td_quote_v5,
 };
 
 use std::fmt::Write as _;
@@ -129,6 +129,11 @@ pub fn pretty_vbs(report: &vbs::VbsReport) -> String {
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    reason = "test-only mem::zeroed of plain-data report structs; all-zero is a valid bit pattern"
+)]
 mod tests {
     use super::*;
     use core::mem::{size_of, zeroed};
@@ -160,7 +165,7 @@ mod tests {
         // Should have multiple indented lines
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines.len() >= 3); // header + at least 2 data lines
-                                   // Each data line should be indented with 4 spaces
+        // Each data line should be indented with 4 spaces
         for line in &lines[1..] {
             assert!(line.starts_with("    "));
         }
