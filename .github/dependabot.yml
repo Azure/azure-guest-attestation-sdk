@@ -9,3 +9,16 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+
+  # Workspace manifests and Cargo.lock. The cooldown keeps freshly published
+  # (and possibly compromised) crate versions out of update PRs for a week;
+  # Dependabot security updates are not subject to it.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
