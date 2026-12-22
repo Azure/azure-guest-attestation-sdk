@@ -28,4 +28,4 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
           fallback: none
-      - run: cargo deny check advisories
+      - run: cargo deny --locked --features native,symcrypt,verify check advisories
