@@ -105,6 +105,20 @@ Test the helper without network access or registry credentials:
 bash scripts/test-publish-crate.sh
 ```
 
+### Verifying a published crate
+
+The publish job signs [SLSA build provenance](https://slsa.dev/provenance/)
+for both `.crate` archives before uploading them. crates.io serves the uploaded
+archive byte-for-byte, so anyone can confirm a download was built by this
+repository's release workflow:
+
+```bash
+curl -fsSLO https://static.crates.io/crates/azure-guest-attestation-sdk/azure-guest-attestation-sdk-<VERSION>.crate
+gh attestation verify azure-guest-attestation-sdk-<VERSION>.crate \
+  --repo Azure/azure-guest-attestation-sdk \
+  --signer-workflow Azure/azure-guest-attestation-sdk/.github/workflows/release-sdk.yml
+```
+
 ## Build Artifacts
 
 Build artifacts are placed in `target/` directories by Cargo:
