@@ -21,14 +21,12 @@
 //!     --bind 0.0.0.0:443 --tls-cert cert.pem --tls-key key.pem
 //! ```
 
-#![allow(missing_docs)]
-
 use axum::{
+    Json, Router,
     extract::Json as JsonExtract,
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{Html, IntoResponse},
     routing::{get, post},
-    Json, Router,
 };
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -595,7 +593,7 @@ async fn api_event_log() -> Json<ApiResponse> {
             Ok(None) => {
                 return ApiResponse::ok(serde_json::json!({
                     "message": "No event log found at standard platform locations"
-                }))
+                }));
             }
             Err(e) => return ApiResponse::err(format!("Failed to load event log: {e}")),
         };
@@ -693,7 +691,7 @@ async fn api_verify_pcrs() -> Json<ApiResponse> {
         let log_bytes = match load_event_log() {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
-                return ApiResponse::err("No event log found at standard platform locations")
+                return ApiResponse::err("No event log found at standard platform locations");
             }
             Err(e) => return ApiResponse::err(format!("Failed to load event log: {e}")),
         };
@@ -929,7 +927,7 @@ async fn api_guest_attest(JsonExtract(req): JsonExtract<GuestAttestRequest>) -> 
             other => {
                 return ApiResponse::err(format!(
                     "Unknown provider: {other}. Use 'loopback' or 'maa'"
-                ))
+                ));
             }
         };
 
@@ -1148,9 +1146,7 @@ async fn api_endorsement_from_platform(
             Err(e) => return ApiResponse::err(format!("Failed to get CVM report: {e}")),
         };
 
-        if report.runtime_claims_header.report_type
-            != azure_guest_attestation_sdk::report::CvmReportType::TdxVmReport
-        {
+        if report.runtime_claims_header.report_type != CvmReportType::TdxVmReport {
             return ApiResponse::err(format!(
                 "Not a TDX VM (detected: {:?})",
                 report.runtime_claims_header.report_type
@@ -1356,7 +1352,7 @@ fn load_tls_config(
     cert_path: &std::path::Path,
     key_path: &std::path::Path,
 ) -> std::io::Result<Arc<rustls::ServerConfig>> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_path)
         .map_err(|e| {
@@ -1401,7 +1397,7 @@ fn build_tls_config_from_pem(
     cert_pem: &str,
     key_pem: &str,
 ) -> std::io::Result<Arc<rustls::ServerConfig>> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
         .collect::<Result<_, _>>()
@@ -1701,6 +1697,9 @@ async fn main() {
         eprintln!("║  http://{:<39} ║", cli.bind);
         eprintln!("╚══════════════════════════════════════════════════╝");
 
-        axum::serve(listener, app).await.expect("Server error");
+        if let Err(e) = axum::serve(listener, app).await {
+            eprintln!("Error: server error: {e}");
+            std::process::exit(1);
+        }
     }
 }

@@ -4,6 +4,15 @@ This directory contains utility scripts for the Azure Guest Attestation SDK.
 
 ## Scripts
 
+### `check-license-headers.sh`
+
+Fails if any tracked `.rs` file does not start with the MIT license header.
+Run by the CI `fmt` job and the pre-commit hook.
+
+```bash
+bash scripts/check-license-headers.sh
+```
+
 ### `setup.ps1` / `setup.sh`
 
 Initial setup scripts for the development environment. Installs the Rust toolchain

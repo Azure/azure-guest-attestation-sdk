@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
+  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
+  RUST_TOOLCHAIN: "1.100.1"
+
 jobs:
   branches:
     name: List branches to audit
@@ -47,6 +52,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.ref }}
+      # cargo-deny runs `cargo metadata`; use the pinned toolchain, not the
+      # runner image's.
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-deny@0.22.3

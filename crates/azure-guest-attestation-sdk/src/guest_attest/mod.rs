@@ -24,7 +24,7 @@ pub mod provider;
 // Re-export commonly used items at this module level for convenience.
 pub use imds::ImdsClient;
 pub use provider::{
-    submit_tee_only, submit_to_provider, AttestationProvider, LoopbackProvider, MaaProvider,
+    AttestationProvider, LoopbackProvider, MaaProvider, submit_tee_only, submit_to_provider,
 };
 
 use base64::Engine;
@@ -451,7 +451,7 @@ pub fn build_tee_only_payload_from_evidence(
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported report type for tee-only attestation: {rtype:?}"
-            )))
+            )));
         }
     };
     let payload = serde_json::json!({
@@ -500,7 +500,7 @@ pub fn build_tee_only_payload(
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported report type for tee-only attestation: {rtype:?}"
-            )))
+            )));
         }
     };
     let payload = serde_json::json!({
@@ -572,56 +572,72 @@ pub fn collect_tcg_logs(os: &OsInfo) -> Vec<u8> {
 }
 
 #[cfg(target_os = "windows")]
+#[expect(unsafe_code, reason = "Win32 registry FFI to read the WBCL event log")]
 fn read_windows_wbcl() -> Vec<u8> {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
     const KEY_PATH: &str = r"SYSTEM\CurrentControlSet\Control\IntegrityServices";
-    unsafe {
-        let mut hkey: HKEY = std::ptr::null_mut();
-        let key_wide: Vec<u16> = KEY_PATH.encode_utf16().chain([0]).collect();
-        if RegOpenKeyExW(
+    let key_wide: Vec<u16> = KEY_PATH.encode_utf16().chain([0]).collect();
+    let value_name: Vec<u16> = "WBCL".encode_utf16().chain([0]).collect();
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: `key_wide` is a NUL-terminated UTF-16 string that outlives the
+    // call, and `&mut hkey` is a valid out-pointer for the opened key handle.
+    let status = unsafe {
+        RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             key_wide.as_ptr(),
             0,
             KEY_READ,
             &mut hkey,
-        ) != 0
-        {
-            return Vec::new();
-        }
-        let value_name: Vec<u16> = "WBCL".encode_utf16().chain([0]).collect();
+        )
+    };
+    if status != 0 {
+        return Vec::new();
+    }
+
+    let read_value = || -> Option<Vec<u8>> {
         let mut data_len: u32 = 0;
-        if RegQueryValueExW(
-            hkey,
-            value_name.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut data_len,
-        ) != 0
-            || data_len == 0
-        {
-            RegCloseKey(hkey);
-            return Vec::new();
+        // SAFETY: `hkey` is open, `value_name` is NUL-terminated and outlives
+        // the call, and a null data pointer with `&mut data_len` only queries
+        // the value's size.
+        let status = unsafe {
+            RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut data_len,
+            )
+        };
+        if status != 0 || data_len == 0 {
+            return None;
         }
         let mut buf = vec![0u8; data_len as usize];
-        if RegQueryValueExW(
-            hkey,
-            value_name.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            buf.as_mut_ptr(),
-            &mut data_len,
-        ) != 0
-        {
-            RegCloseKey(hkey);
-            return Vec::new();
+        // SAFETY: as above, and `buf` is writable for `data_len` bytes; the API
+        // writes at most that many and updates `data_len` to the count written.
+        let status = unsafe {
+            RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                &mut data_len,
+            )
+        };
+        if status != 0 {
+            return None;
         }
-        RegCloseKey(hkey);
         buf.truncate(data_len as usize);
-        buf
-    }
+        Some(buf)
+    };
+    let value = read_value();
+    // SAFETY: `hkey` was opened successfully above and is closed exactly once,
+    // after its last use.
+    unsafe { RegCloseKey(hkey) };
+    value.unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -722,6 +738,12 @@ pub fn parse_token(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "injectorpp patching uses its unchecked API; see copilot-instructions §6.2"
+)]
 mod tests {
     use super::*;
 
@@ -1202,7 +1224,7 @@ mod tests {
     // in-process reference TPM) is only available with that flag.
 
     #[cfg(vtpm_tests)]
-    fn dummy_tpm_for_parse_token() -> crate::tpm::device::Tpm {
+    fn dummy_tpm_for_parse_token() -> Tpm {
         azure_tpm_testkit::reference_tpm().expect("reference TPM for parse_token tests")
     }
 

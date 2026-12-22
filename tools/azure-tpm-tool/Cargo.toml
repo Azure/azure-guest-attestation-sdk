@@ -22,3 +22,6 @@ default = ["rustcrypto"]
 rustcrypto = ["azure-tpm/rustcrypto"]
 native = ["azure-tpm/native"]
 symcrypt = ["azure-tpm/symcrypt"]
+
+[lints]
+workspace = true

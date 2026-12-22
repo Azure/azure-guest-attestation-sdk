@@ -350,7 +350,7 @@ mod tests {
 
         let mut buf = cose_sign1_header();
         buf.extend_from_slice(&cbor_bstr(b"")); // protected
-                                                // unprotected: map(1) { tstr "foo" : tstr "bar" }
+        // unprotected: map(1) { tstr "foo" : tstr "bar" }
         buf.push((CBOR_MAJOR_MAP << 5) | 1);
         buf.extend_from_slice(&cbor_tstr("foo"));
         buf.extend_from_slice(&cbor_tstr("bar"));

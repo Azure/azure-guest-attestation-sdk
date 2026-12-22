@@ -1,9 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Missing rustdoc on public items is allowed for the initial v0.1 release.
-// Comprehensive documentation will be added in a follow-up pass.
-#![allow(missing_docs)]
+//! `azure-guest-attest`: command-line tool for Azure guest attestation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -13,14 +11,14 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use anyhow::Context;
 #[cfg(target_os = "windows")]
 use anyhow::bail;
-use anyhow::Context;
 
 // Import functions from their module paths (root no longer re-exports many helpers)
 use azure_guest_attestation_sdk::tee_report::td_quote::{
-    parse_td_quote_with_options, pretty_td_quote, ParsedTdQuote, TdQuoteBody, TdQuoteCertification,
-    TdQuoteEcdsaNestedCertification, TdQuotePckCertChain, TdQuoteSignatureMode,
+    ParsedTdQuote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
+    TdQuotePckCertChain, TdQuoteSignatureMode, parse_td_quote_with_options, pretty_td_quote,
 };
 use azure_guest_attestation_sdk::tpm::attestation::{get_ak_cert, get_ak_pub};
 use azure_guest_attestation_sdk::tpm::attestation::{
@@ -373,7 +371,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (reported not found). If PowerShell 'get-tpm' shows TpmPresent=True this indicates a TBS accessibility or policy issue. Suggestions:\n  * Run: get-service tbs (should be Running)\n  * Restart service: Stop-Service tbs; Start-Service tbs\n  * Run: tpmtool getdeviceinformation\n  * Check: tpm.msc status\n  * If VM: ensure vTPM attached (Gen2, security settings)\n  * Set AZURE_GUEST_ATTESTATION_LOG=guest_attest=trace and rerun for details")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (reported not found). If PowerShell 'get-tpm' shows TpmPresent=True this indicates a TBS accessibility or policy issue. Suggestions:\n  * Run: get-service tbs (should be Running)\n  * Restart service: Stop-Service tbs; Start-Service tbs\n  * Run: tpmtool getdeviceinformation\n  * Check: tpm.msc status\n  * If VM: ensure vTPM attached (Gen2, security settings)\n  * Set AZURE_GUEST_ATTESTATION_LOG=guest_attest=trace and rerun for details"
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -494,9 +495,8 @@ fn main() -> anyhow::Result<()> {
                 let var = rep.runtime_claims_header.variable_data_size as usize;
                 if var > 0 {
                     let raw_full = get_cvm_report_raw(&tpm, None)?;
-                    let fixed_len = std::mem::size_of::<
-                        azure_guest_attestation_sdk::report::CvmAttestationReport,
-                    >();
+                    let fixed_len =
+                        size_of::<azure_guest_attestation_sdk::report::CvmAttestationReport>();
                     if raw_full.len() >= fixed_len + var {
                         let tail = &raw_full[fixed_len..fixed_len + var];
                         match std::str::from_utf8(tail) {
@@ -562,7 +562,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (not found). If 'get-tpm' reports present, see: azure-guest-attest diagnose, restart TBS service, check tpm.msc, and verify virtualization settings.")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (not found). If 'get-tpm' reports present, see: azure-guest-attest diagnose, restart TBS service, check tpm.msc, and verify virtualization settings."
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -576,7 +579,7 @@ fn main() -> anyhow::Result<()> {
                 writeln!(writer, "(AK cert NV index empty or not defined)")?;
                 return Ok(());
             }
-            let stdout_is_tty = std::io::stdout().is_terminal() && cli.out.is_none();
+            let stdout_is_tty = io::stdout().is_terminal() && cli.out.is_none();
             // If user did not pick a textual encoding and stdout is a TTY, auto-upgrade to PEM to avoid Windows console encoding issues.
             let effective_pem = pem || (stdout_is_tty && !base64 && !binary);
             if summary {
@@ -628,7 +631,10 @@ fn main() -> anyhow::Result<()> {
             let tpm = match Tpm::open() {
                 Ok(t) => t,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    writeln!(writer, "TPM access via TBS failed (not found). Use 'azure-guest-attest diagnose' and system tools (get-tpm, tpmtool) to isolate policy/service issues.")?;
+                    writeln!(
+                        writer,
+                        "TPM access via TBS failed (not found). Use 'azure-guest-attest diagnose' and system tools (get-tpm, tpmtool) to isolate policy/service issues."
+                    )?;
                     return Ok(());
                 }
                 Err(e) => return Err(anyhow::anyhow!("Failed to open TPM: {e}")),
@@ -668,13 +674,22 @@ fn main() -> anyhow::Result<()> {
                     writer,
                     "  1. Run 'tpm.msc' -> Status should report 'The TPM is ready to use'"
                 )?;
-                writeln!(writer, "  2. Settings > Privacy & Security > Windows Security > Device Security -> Security processor details")?;
+                writeln!(
+                    writer,
+                    "  2. Settings > Privacy & Security > Windows Security > Device Security -> Security processor details"
+                )?;
                 writeln!(
                     writer,
                     "  3. Device Manager -> Security devices -> Trusted Platform Module"
                 )?;
-                writeln!(writer, "  4. If using a VM: ensure vTPM is attached and generation 2 VM with security features enabled")?;
-                writeln!(writer, "  5. WSL note: Access to host TPM may require /dev/tpm* passthrough (not automatic)")?;
+                writeln!(
+                    writer,
+                    "  4. If using a VM: ensure vTPM is attached and generation 2 VM with security features enabled"
+                )?;
+                writeln!(
+                    writer,
+                    "  5. WSL note: Access to host TPM may require /dev/tpm* passthrough (not automatic)"
+                )?;
             }
             if json {
                 writeln!(writer, "{}", serde_json::to_string_pretty(&result)?)?;
@@ -728,8 +743,12 @@ fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             let capture_chain = save_pck_pem.is_some();
-            let rendered =
-                render_td_quote(&quote_bytes, hex, pretty, ignore_signature, capture_chain)?;
+            let rendered = render_td_quote(
+                &quote_bytes,
+                TdQuoteDisplay::from_flags(hex, pretty),
+                ignore_signature,
+                capture_chain,
+            )?;
             writeln!(writer, "{}", rendered.display)?;
             if let Some(fmspc) = &rendered.fmspc {
                 writeln!(writer, "FMSPC: {}", hex::encode(fmspc))?;
@@ -1020,7 +1039,7 @@ fn main() -> anyhow::Result<()> {
                             return Err(anyhow::anyhow!(
                                 "Failed to read TPM PCRs for {}: {err}",
                                 alg
-                            ))
+                            ));
                         }
                     };
                     let live_map: BTreeMap<u32, Vec<u8>> = live_values.into_iter().collect();
@@ -1148,7 +1167,10 @@ fn main() -> anyhow::Result<()> {
                                     azure_guest_attestation_sdk::endpoint::DEFAULT_COMMERCIAL_BASE_URL
                                         .to_string();
                                     if !json {
-                                        writeln!(writer, "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}")?;
+                                        writeln!(
+                                            writer,
+                                            "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}"
+                                        )?;
                                     }
                                     base
                                 }
@@ -1301,7 +1323,10 @@ fn main() -> anyhow::Result<()> {
                             azure_guest_attestation_sdk::endpoint::DEFAULT_COMMERCIAL_BASE_URL
                                 .to_string();
                         if !json {
-                            writeln!(writer, "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}")?;
+                            writeln!(
+                                writer,
+                                "IMDS endpoint auto-detection failed ({e}); falling back to default MAA endpoint: {base}"
+                            )?;
                         }
                         base
                     }
@@ -1418,14 +1443,37 @@ struct RenderedTdQuote {
     signature_error: Option<String>,
 }
 
+/// How [`render_td_quote`] formats a TD quote for display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TdQuoteDisplay {
+    /// Hex-encoded raw quote bytes.
+    Hex,
+    /// Full field-by-field dump.
+    Pretty,
+    /// Short summary.
+    Summary,
+}
+
+impl TdQuoteDisplay {
+    /// Map the CLI's `--hex` / `--pretty` flags; `--hex` wins.
+    fn from_flags(hex: bool, pretty: bool) -> Self {
+        if hex {
+            Self::Hex
+        } else if pretty {
+            Self::Pretty
+        } else {
+            Self::Summary
+        }
+    }
+}
+
 fn render_td_quote(
     bytes: &[u8],
-    hex_output: bool,
-    pretty: bool,
+    display: TdQuoteDisplay,
     ignore_signature: bool,
     capture_chain: bool,
 ) -> anyhow::Result<RenderedTdQuote> {
-    if hex_output && !capture_chain {
+    if display == TdQuoteDisplay::Hex && !capture_chain {
         return Ok(RenderedTdQuote {
             display: hex::encode(bytes),
             pck_cert_chain: None,
@@ -1455,12 +1503,10 @@ fn render_td_quote(
         }
     }
 
-    let display = if hex_output {
-        hex::encode(bytes)
-    } else if pretty {
-        pretty_td_quote(&parsed)
-    } else {
-        td_quote_summary(&parsed)
+    let display = match display {
+        TdQuoteDisplay::Hex => hex::encode(bytes),
+        TdQuoteDisplay::Pretty => pretty_td_quote(&parsed),
+        TdQuoteDisplay::Summary => td_quote_summary(&parsed),
     };
 
     Ok(RenderedTdQuote {
@@ -1591,9 +1637,13 @@ fn der_to_pem(label: &str, der: &[u8]) -> String {
     let b64 = eng.encode(der);
     let mut pem = String::new();
     pem.push_str(&format!("-----BEGIN {label}-----\n"));
-    for chunk in b64.as_bytes().chunks(64) {
-        pem.push_str(std::str::from_utf8(chunk).unwrap());
+    let mut rest = b64.as_str();
+    while !rest.is_empty() {
+        // base64 is ASCII, so any byte offset is a char boundary.
+        let (line, tail) = rest.split_at(rest.len().min(64));
+        pem.push_str(line);
         pem.push('\n');
+        rest = tail;
     }
     pem.push_str(&format!("-----END {label}-----\n"));
     pem
@@ -1920,7 +1970,11 @@ fn hex_preview(bytes: &[u8], max_chars: usize) -> String {
 
 fn load_event_logs_with_windows(
     explicit: Option<&Path>,
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] windows_dir: Option<&Path>,
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(unused_variables, reason = "only consulted on Windows")
+    )]
+    windows_dir: Option<&Path>,
 ) -> anyhow::Result<(Vec<Vec<u8>>, Vec<PathBuf>)> {
     if let Some(path) = explicit {
         let bytes = std::fs::read(path)
@@ -2032,7 +2086,7 @@ fn writer_is_terminal(writer: &dyn Write) -> bool {
 mod tests {
     use super::*;
     use azure_guest_attestation_sdk::tee_report::td_quote::{
-        parse_td_quote, TdQuoteBodyTdx10, TdQuoteBodyType, TdQuoteHeader, TD_QUOTE_BODY_V1_0_SIZE,
+        TD_QUOTE_BODY_V1_0_SIZE, TdQuoteBodyTdx10, TdQuoteBodyType, TdQuoteHeader, parse_td_quote,
     };
     use core::mem::size_of;
     use serde_json::json;
@@ -2314,16 +2368,18 @@ mod tests {
     #[test]
     fn render_td_quote_modes() {
         let quote = minimal_tdx10_quote();
-        let hex_out = render_td_quote(&quote, true, true, false, false).expect("hex mode");
+        let hex_out = render_td_quote(&quote, TdQuoteDisplay::Hex, false, false).expect("hex mode");
         assert_eq!(hex_out.display, hex::encode(&quote));
         assert!(hex_out.pck_cert_chain.is_none());
         assert!(hex_out.signature_error.is_none());
 
-        let pretty = render_td_quote(&quote, false, true, false, false).expect("pretty mode");
+        let pretty =
+            render_td_quote(&quote, TdQuoteDisplay::Pretty, false, false).expect("pretty mode");
         assert!(pretty.display.contains("TD Quote v5"));
         assert!(pretty.signature_error.is_none());
 
-        let summary = render_td_quote(&quote, false, false, false, false).expect("summary mode");
+        let summary =
+            render_td_quote(&quote, TdQuoteDisplay::Summary, false, false).expect("summary mode");
         assert!(summary.display.contains("body_type=0x0002"));
         assert!(summary.signature_error.is_none());
     }
@@ -2457,10 +2513,11 @@ mod tests {
         // Drop the signature length field to simulate a quote without trailing signature data.
         quote.truncate(quote.len() - 4);
 
-        let err = render_td_quote(&quote, false, true, false, false).unwrap_err();
+        let err = render_td_quote(&quote, TdQuoteDisplay::Pretty, false, false).unwrap_err();
         assert!(err.to_string().contains("failed to parse TD quote"));
 
-        let summary = render_td_quote(&quote, false, false, true, false).expect("ignore signature");
+        let summary = render_td_quote(&quote, TdQuoteDisplay::Summary, true, false)
+            .expect("ignore signature");
         assert!(summary.display.contains("signature_len=0"));
         assert!(summary.signature_error.is_none());
     }
@@ -2488,8 +2545,13 @@ mod tests {
         }
     }
 
+    #[expect(unsafe_code, reason = "test-only byte view of a repr(C) wire struct")]
     fn as_bytes<T: Copy>(value: &T) -> &[u8] {
-        unsafe { core::slice::from_raw_parts((value as *const T) as *const u8, size_of::<T>()) }
+        // SAFETY: `value` is a live reference covering size_of::<T>() bytes, u8
+        // has alignment 1, and T is only a padding-free repr(C) wire struct.
+        unsafe {
+            core::slice::from_raw_parts(std::ptr::from_ref::<T>(value).cast::<u8>(), size_of::<T>())
+        }
     }
 
     fn minimal_tdx10_quote() -> Vec<u8> {
