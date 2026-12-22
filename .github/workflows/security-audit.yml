@@ -46,13 +46,19 @@ jobs:
     steps:
       # Scheduled and manual runs execute with default-branch privileges (such
       # as Actions cache writes), so nothing from the audited ref may run. The
-      # workflow's own commit supplies the toolchain and actions; the audited
-      # ref is checked out to audited/ and only read. `cargo metadata` parses
-      # its manifests and Cargo.lock without running build scripts, and the
+      # workflow's own commit supplies the toolchain and actions, and every
+      # action runs before the audited ref is on disk. The audited ref is then
+      # checked out to audited/ and only read: `cargo metadata` parses its
+      # manifests and Cargo.lock without running build scripts, and the
       # toolchain comes from the working directory, not audited/.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.ref }}
@@ -62,9 +68,7 @@ jobs:
       # build.rustc / build.rustc-wrapper settings run arbitrary binaries.
       - name: Drop the audited ref's cargo config
         run: rm -rf audited/.cargo
-      - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
-        with:
-          tool: cargo-deny@0.22.3
-          fallback: none
+      # cargo-deny's internal `cargo metadata` reads audited/ only as data now
+      # that audited/.cargo is gone. CodeQL's cache-poisoning query flags any
+      # `cargo` command after a checkout; that alert is a reviewed false positive.
       - run: cargo deny --manifest-path audited/Cargo.toml --config audited/deny.toml check advisories
