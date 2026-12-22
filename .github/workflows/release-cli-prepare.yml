@@ -49,9 +49,9 @@ jobs:
           toolchain: stable
 
       - name: Install cargo-edit
-        uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
-        with:
-          tool: cargo-edit
+        # Not in install-action's checksum-verified manifest; build the pinned
+        # version from source with its lockfile instead of a prebuilt binary.
+        run: cargo install cargo-edit@0.13.14 --locked
 
       - name: Bump version
         id: bump

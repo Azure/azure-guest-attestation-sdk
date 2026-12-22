@@ -127,9 +127,10 @@ jobs:
           components: llvm-tools-preview
       - name: Install MSRV toolchain
         run: rustup toolchain install 1.90 --profile minimal
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
-          tool: cargo-llvm-cov, cargo-audit, cargo-deny
+          tool: cargo-llvm-cov@0.9.4, cargo-audit@0.23.0, cargo-deny@0.22.3
+          fallback: none
       - run: cargo +1.90 check --workspace
       - run: cargo doc --workspace --no-deps
         env:
