@@ -5,6 +5,10 @@ name: Release SDK and TPM
 # workflow release-sdk.yml, environment crates-io.
 # Push azure-guest-attestation-sdk-v<VERSION> from release/<MAJOR>.<MINOR>.x,
 # then approve the crates-io deployment. No stored Cargo API token is needed.
+#
+# Jobs here deliberately do not use Swatinem/rust-cache: a tag run can restore
+# caches written by other workflows, and release validation and publishing
+# must not trust previously built artifacts or installed binaries.
 on:
   pull_request:
     paths:
@@ -99,7 +103,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@ff7f6a3374ce205788da40198ec918bd5d67aea7 # 1.99.0
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install Strawberry Perl (Windows)
         if: runner.os == 'Windows'
         run: choco install strawberryperl --no-progress -y
@@ -124,7 +127,6 @@ jobs:
           components: llvm-tools-preview
       - name: Install MSRV toolchain
         run: rustup toolchain install 1.90 --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2
         with:
           tool: cargo-llvm-cov, cargo-audit, cargo-deny
@@ -156,7 +158,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@ff7f6a3374ce205788da40198ec918bd5d67aea7 # 1.99.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Package and verify both library crates
         run: |
           set -euo pipefail
