@@ -1,0 +1,54 @@
+name: Scheduled security audit
+
+# CI only checks advisories when code changes. This workflow re-checks the
+# already-merged lockfiles daily so a newly published RustSec advisory is
+# caught on main and on every SDK maintenance line (release/<MAJOR>.<MINOR>.x),
+# which is what crates.io consumers actually build.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branches:
+    name: List branches to audit
+    runs-on: ubuntu-latest
+    outputs:
+      refs: ${{ steps.list.outputs.refs }}
+    steps:
+      - id: list
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          heads=$(git ls-remote --heads "$REPO_URL" 'refs/heads/release/*')
+          refs=$(
+            {
+              echo main
+              awk '{ sub("refs/heads/", "", $2); print $2 }' <<< "$heads" \
+                | { grep -E '^release/[0-9]+\.[0-9]+\.x$' || true; }
+            } | jq --raw-input --slurp --compact-output 'split("\n") | map(select(length > 0))'
+          )
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+          echo "Auditing: $refs"
+
+  advisories:
+    name: Advisories (${{ matrix.ref }})
+    needs: branches
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(needs.branches.outputs.refs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
+      - run: cargo deny check advisories
