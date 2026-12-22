@@ -312,11 +312,15 @@ jobs:
             if (Test-Path -LiteralPath $appDll) { Remove-Item -LiteralPath $appDll }
             Remove-Item "$isolated/probe.exe"
           }
+      - name: Install MSRV toolchain (rust-version in Cargo.toml)
+        if: runner.os == 'Linux'
+        id: msrv
+        uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: msrv
       - name: SymCrypt MSRV (Linux)
         if: runner.os == 'Linux'
-        run: |
-          rustup toolchain install 1.90 --profile minimal
-          cargo +1.90 check --workspace --no-default-features --features symcrypt
+        run: cargo +${{ steps.msrv.outputs.name }} check --workspace --no-default-features --features symcrypt
 
   # --------------------------------------------------------------------------
   # vTPM integration tests (skipped on doc-only changes)
@@ -394,18 +398,18 @@ jobs:
   # MSRV check (skipped on doc-only changes)
   # --------------------------------------------------------------------------
   msrv:
-    name: MSRV (Rust 1.90)
+    name: MSRV
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # rust-toolchain.toml overrides the default toolchain, so the MSRV must
-      # be selected explicitly with `cargo +<version>`.
+      # The MSRV is `rust-version` in Cargo.toml. rust-toolchain.toml overrides
+      # the default toolchain, so select it explicitly with `cargo +<version>`.
       - uses: ./.github/actions/rust-toolchain
         id: msrv
         with:
-          toolchain: "1.90"
+          toolchain: msrv
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo +${{ steps.msrv.outputs.name }} check --workspace
 

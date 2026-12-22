@@ -6,8 +6,9 @@ description: >
 inputs:
   toolchain:
     description: >
-      Empty (default) for the channel pinned in rust-toolchain.toml, or an
-      explicit toolchain such as a dated nightly.
+      Empty (default) for the channel pinned in rust-toolchain.toml, `msrv`
+      for `rust-version` in the root Cargo.toml, or an explicit toolchain such
+      as a dated nightly.
     required: false
     default: ''
   components:
@@ -33,19 +34,25 @@ runs:
         REQUESTED: ${{ inputs.toolchain }}
       run: |
         set -euo pipefail
-        if [[ -n "$REQUESTED" ]]; then
-          name="$REQUESTED"
-        else
-          if [[ ! -f rust-toolchain.toml ]]; then
-            echo "::error::rust-toolchain.toml not found; check out the repository first" >&2
+        # Reads `key = "value"` from a TOML file; exactly one match required.
+        read_one() {
+          local file=$1 key=$2 value
+          if [[ ! -f "$file" ]]; then
+            echo "::error::$file not found; check out the repository first" >&2
             exit 1
           fi
-          name=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [[ -z "$name" || "$name" == *$'\n'* ]]; then
-            echo "::error::expected exactly one channel in rust-toolchain.toml" >&2
+          value=$(sed -n "s/^${key}[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$file")
+          if [[ -z "$value" || "$value" == *$'\n'* ]]; then
+            echo "::error::expected exactly one $key in $file" >&2
             exit 1
           fi
-        fi
+          printf '%s' "$value"
+        }
+        case "$REQUESTED" in
+          '') name=$(read_one rust-toolchain.toml channel) ;;
+          msrv) name=$(read_one Cargo.toml rust-version) ;;
+          *) name="$REQUESTED" ;;
+        esac
         echo "name=$name" >> "$GITHUB_OUTPUT"
     - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
       with:
