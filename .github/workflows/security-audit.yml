@@ -44,16 +44,27 @@ jobs:
       matrix:
         ref: ${{ fromJSON(needs.branches.outputs.refs) }}
     steps:
+      # Scheduled and manual runs execute with default-branch privileges (such
+      # as Actions cache writes), so nothing from the audited ref may run. The
+      # workflow's own commit supplies the toolchain and actions; the audited
+      # ref is checked out to audited/ and only read. `cargo metadata` parses
+      # its manifests and Cargo.lock without running build scripts, and the
+      # toolchain comes from the working directory, not audited/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.ref }}
-      # cargo-deny runs `cargo metadata`; use the pinned toolchain, not the
-      # runner image's. Maintenance lines cut before rust-toolchain.toml
-      # existed lack the local action; any toolchain can read their lockfile.
-      - if: hashFiles('.github/actions/rust-toolchain/action.yml') != ''
-        uses: ./.github/actions/rust-toolchain
+          path: audited
+          persist-credentials: false
+      # Cargo honors .cargo/config.toml beside --manifest-path, and its
+      # build.rustc / build.rustc-wrapper settings run arbitrary binaries.
+      - name: Drop the audited ref's cargo config
+        run: rm -rf audited/.cargo
+      - uses: ./.github/actions/rust-toolchain
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-deny@0.22.3
           fallback: none
-      - run: cargo deny check advisories
+      - run: cargo deny --manifest-path audited/Cargo.toml --config audited/deny.toml check advisories
