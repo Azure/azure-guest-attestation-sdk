@@ -94,7 +94,7 @@ constraints (§4), and the CI contract (§2).  Never delegate those.
 | Language | Rust (edition 2021) |
 | MSRV | **1.90** — every change must compile on Rust 1.90 |
 | CI toolchain | CI and release workflows pin **Rust 1.100.1** (`RUST_TOOLCHAIN` / `RUSTUP_TOOLCHAIN` in each workflow; MSRV job uses 1.90). Local toolchains are not pinned — a newer local clippy may report lints CI does not. Bump the pin deliberately, in all workflows at once. |
-| Workspace members | `crates/azure-tpm` (TPM crate), `crates/azure-guest-attestation-sdk` (SDK), `tools/azure-guest-attest` (CLI), `tools/azure-guest-attest-web` (Web tool), `tools/azure-guest-local-verify` (offline verification CLI), `tools/azure-tpm-tool` (TPM operations CLI). `crates/azure-tpm-testkit` is **excluded** from the workspace (reference-TPM test harness, not published). |
+| Workspace members | `crates/azure-tpm` (TPM crate), `crates/azure-guest-attestation-sdk` (SDK), `tools/azure-guest-attest` (CLI), `tools/azure-guest-attest-web` (Web tool), `tools/azure-guest-local-verify` (offline verification CLI), `tools/azure-tpm-tool` (TPM operations CLI), `xtask` (repository maintenance tasks via `cargo xtask`, not published). `crates/azure-tpm-testkit` is **excluded** from the workspace (reference-TPM test harness, not published). |
 | CI | `.github/workflows/ci.yml` — runs on **both** `ubuntu-latest` and `windows-latest` |
 | Pre-commit hook | `.githooks/pre-commit` — must mirror CI flags exactly |
 

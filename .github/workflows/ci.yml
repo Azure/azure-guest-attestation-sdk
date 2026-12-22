@@ -11,8 +11,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for ci.yml,
-  # rust-clippy.yml, and every release-*.yml workflow.
+  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
+  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
   RUST_TOOLCHAIN: "1.100.1"
   RUSTFLAGS: -Dwarnings
 
@@ -36,6 +36,7 @@ jobs:
             code:
               - 'crates/**'
               - 'tools/**'
+              - 'xtask/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'

@@ -19,8 +19,8 @@ on:
     - cron: '31 2 * * 5'
 
 env:
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for ci.yml,
-  # rust-clippy.yml, and every release-*.yml workflow.
+  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
+  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
   RUST_TOOLCHAIN: "1.100.1"
 
 jobs:

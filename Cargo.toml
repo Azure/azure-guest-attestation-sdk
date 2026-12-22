@@ -7,6 +7,7 @@ members = [
     "tools/azure-guest-attest-web",
     "tools/azure-guest-local-verify",
     "tools/azure-tpm-tool",
+    "xtask",
 ]
 
 # The reference-TPM test harness is deliberately NOT a workspace member: it

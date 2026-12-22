@@ -1,0 +1,92 @@
+name: MAA endpoints
+
+# Checks that every shared MAA endpoint built into the SDK
+# (`endpoint::shared_endpoints()`) is reachable
+# (`cargo xtask maa-endpoints check`). Needs no Azure credentials.
+#
+# - Scheduled / manual runs: on failure, open (or comment on) a tracking issue;
+#   once the check passes again, close it.
+# - Pull requests touching the table or its tooling: pass/fail only.
+#
+# To fix commercial entries, run `cargo xtask maa-endpoints update` locally
+# (requires `az login`) and open a PR; `usgov` entries are maintained by hand.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/azure-guest-attestation-sdk/src/endpoint.rs"
+      - "crates/azure-guest-attestation-sdk/src/endpoint/**"
+      - "xtask/**"
+      - ".github/workflows/maa-endpoints.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
+  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
+  RUST_TOOLCHAIN: "1.100.1"
+  ISSUE_TITLE: "MAA endpoint check failing"
+
+jobs:
+  check:
+    name: Check MAA endpoints
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check endpoints
+        id: check
+        continue-on-error: true
+        run: cargo xtask maa-endpoints check --report "$RUNNER_TEMP/maa-report.md"
+
+      - name: Open or update tracking issue
+        if: steps.check.outcome == 'failure' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$RUNNER_TEMP/issue-body.md"
+          if [ -s "$RUNNER_TEMP/maa-report.md" ]; then
+            cat "$RUNNER_TEMP/maa-report.md" > "$body"
+          else
+            echo "\`cargo xtask maa-endpoints check\` did not produce a report." > "$body"
+          fi
+          printf '\nWorkflow run: %s\n' "$RUN_URL" >> "$body"
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n 1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body-file "$body"
+          fi
+
+      - name: Close tracking issue
+        if: steps.check.outcome == 'success' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n 1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+              --comment "All MAA endpoints are reachable again: $RUN_URL"
+          fi
+
+      - name: Fail the job if the check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::MAA endpoint check failed; see the 'Check endpoints' step."
+          exit 1
