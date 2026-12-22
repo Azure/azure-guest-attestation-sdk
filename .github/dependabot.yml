@@ -24,3 +24,13 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+
+  # Bumps the pinned toolchain in rust-toolchain.toml (not the MSRV, which is
+  # rust-version in Cargo.toml). The PR runs full CI, so new clippy lints
+  # surface there rather than on a contributor's machine.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
