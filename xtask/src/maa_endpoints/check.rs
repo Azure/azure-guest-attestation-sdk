@@ -4,7 +4,7 @@
 //! `cargo xtask maa-endpoints check`: confirm every built-in MAA endpoint
 //! serves its OpenID metadata. Needs no credentials.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use azure_guest_attestation_sdk::endpoint::shared_endpoints;
 use serde::Deserialize;
 use std::fmt::Write as _;
@@ -58,6 +58,10 @@ pub(super) fn run(report: Option<&Path>) -> Result<()> {
 }
 
 /// HTTP client using the TLS stack of the selected backend feature.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the SDK's crypto::http_client_builder is crate-private; this mirrors it for xtask"
+)]
 fn http_client() -> Result<reqwest::blocking::Client> {
     let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))

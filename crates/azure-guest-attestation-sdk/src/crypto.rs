@@ -21,6 +21,12 @@
 
 use std::io;
 
+/// The single construction point for every HTTP client in the SDK: returns a
+/// builder with the selected crypto backend's TLS provider installed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the sanctioned place where reqwest clients are created (clippy.toml)"
+)]
 pub(crate) fn http_client_builder() -> reqwest::blocking::ClientBuilder {
     let builder = reqwest::blocking::Client::builder();
     #[cfg(feature = "symcrypt")]
@@ -28,6 +34,10 @@ pub(crate) fn http_client_builder() -> reqwest::blocking::ClientBuilder {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
+        #[expect(
+            clippy::expect_used,
+            reason = "SymCrypt's provider supports the fixed default TLS protocol set"
+        )]
         let config = rustls::ClientConfig::builder_with_provider(
             rustls_symcrypt::default_symcrypt_provider_arc(),
         )
@@ -67,7 +77,7 @@ pub(crate) fn aes_gcm_decrypt(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> io::Result<Vec<u8>> {
-    use aes_gcm::{aead::Aead, aead::KeyInit, Aes128Gcm, Aes256Gcm, Nonce};
+    use aes_gcm::{Aes128Gcm, Aes256Gcm, Nonce, aead::Aead, aead::KeyInit};
     let mut ct_and_tag = Vec::with_capacity(ciphertext.len() + tag.len());
     ct_and_tag.extend_from_slice(ciphertext);
     ct_and_tag.extend_from_slice(tag);
@@ -87,7 +97,7 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     };
     result.map_err(|e| io::Error::other(format!("aes-gcm decrypt: {e}")))
@@ -133,7 +143,7 @@ pub(crate) fn aes_gcm_decrypt(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> io::Result<Vec<u8>> {
-    use openssl::symm::{decrypt_aead, Cipher};
+    use openssl::symm::{Cipher, decrypt_aead};
     let cipher = match key.len() {
         16 => Cipher::aes_128_gcm(),
         32 => Cipher::aes_256_gcm(),
@@ -141,7 +151,7 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     };
     decrypt_aead(cipher, key, Some(nonce), aad, ciphertext, tag)
@@ -165,21 +175,44 @@ pub(crate) fn aes_gcm_decrypt(
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unsupported AES key length: {other} (expected 16 or 32)"),
-            ))
+            ));
         }
     }
     windows_cng::aes_gcm_decrypt(key, nonce, aad, ciphertext, tag)
 }
 
 #[cfg(all(feature = "native", target_os = "windows"))]
+#[expect(unsafe_code, reason = "CNG (BCrypt) FFI for AES-GCM")]
 mod windows_cng {
     use std::io;
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDestroyKey, BCryptGenerateSymmetricKey,
-        BCryptOpenAlgorithmProvider, BCryptSetProperty, BCRYPT_AES_ALGORITHM,
-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
-        BCRYPT_CHAINING_MODE, BCRYPT_CHAIN_MODE_GCM,
+        BCRYPT_AES_ALGORITHM, BCRYPT_ALG_HANDLE, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO,
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION, BCRYPT_CHAIN_MODE_GCM, BCRYPT_CHAINING_MODE,
+        BCRYPT_KEY_HANDLE, BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDestroyKey,
+        BCryptGenerateSymmetricKey, BCryptOpenAlgorithmProvider, BCryptSetProperty,
     };
+
+    /// Owned CNG algorithm provider; closed on drop.
+    struct AlgProvider(BCRYPT_ALG_HANDLE);
+
+    impl Drop for AlgProvider {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from a successful
+            // BCryptOpenAlgorithmProvider and is closed only here.
+            unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
+        }
+    }
+
+    /// Owned CNG symmetric key; destroyed on drop.
+    struct SymmetricKey(BCRYPT_KEY_HANDLE);
+
+    impl Drop for SymmetricKey {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from a successful
+            // BCryptGenerateSymmetricKey and is destroyed only here.
+            unsafe { BCryptDestroyKey(self.0) };
+        }
+    }
 
     /// One-shot AES-GCM decrypt via CNG (BCrypt). BCrypt routes to the OS
     /// SymCrypt module. Verifies the authentication tag.
@@ -190,99 +223,123 @@ mod windows_cng {
         ciphertext: &[u8],
         tag: &[u8],
     ) -> io::Result<Vec<u8>> {
-        // Safety: FFI into CNG. Handles are created and destroyed within this
-        // scope; buffer pointers/lengths are derived from the input slices and
-        // remain valid for the duration of each call.
-        unsafe {
-            let mut alg = std::ptr::null_mut();
-            let mut status =
-                BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_AES_ALGORITHM, std::ptr::null(), 0);
-            if status != 0 {
-                return Err(io::Error::other(format!(
-                    "BCryptOpenAlgorithmProvider(AES) failed: {status:#x}"
-                )));
-            }
+        let mut alg_handle = std::ptr::null_mut();
+        // SAFETY: `&mut alg_handle` is a valid out-pointer and
+        // BCRYPT_AES_ALGORITHM is a static NUL-terminated wide string.
+        let status = unsafe {
+            BCryptOpenAlgorithmProvider(&mut alg_handle, BCRYPT_AES_ALGORITHM, std::ptr::null(), 0)
+        };
+        if status != 0 {
+            return Err(io::Error::other(format!(
+                "BCryptOpenAlgorithmProvider(AES) failed: {status:#x}"
+            )));
+        }
+        let alg = AlgProvider(alg_handle);
 
-            // Select GCM chaining mode on the algorithm provider.
-            let mode = BCRYPT_CHAIN_MODE_GCM;
-            let mode_bytes = pcwstr_bytes(mode);
-            status = BCryptSetProperty(
-                alg,
+        // Select GCM chaining mode on the algorithm provider.
+        // SAFETY: BCRYPT_CHAIN_MODE_GCM is a static NUL-terminated wide string.
+        let mode_bytes = unsafe { pcwstr_bytes(BCRYPT_CHAIN_MODE_GCM) };
+        // SAFETY: `alg.0` is open and `mode_bytes` is readable for its length.
+        let status = unsafe {
+            BCryptSetProperty(
+                alg.0,
                 BCRYPT_CHAINING_MODE,
                 mode_bytes.as_ptr(),
                 mode_bytes.len() as u32,
                 0,
-            );
-            if status != 0 {
-                BCryptCloseAlgorithmProvider(alg, 0);
-                return Err(io::Error::other(format!(
-                    "BCryptSetProperty(GCM) failed: {status:#x}"
-                )));
-            }
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::other(format!(
+                "BCryptSetProperty(GCM) failed: {status:#x}"
+            )));
+        }
 
-            let mut key_handle = std::ptr::null_mut();
-            status = BCryptGenerateSymmetricKey(
-                alg,
+        let mut key_handle = std::ptr::null_mut();
+        // SAFETY: `alg.0` is open, `&mut key_handle` is a valid out-pointer, a
+        // null key-object buffer lets CNG allocate it, and `key` is readable
+        // for its length.
+        let status = unsafe {
+            BCryptGenerateSymmetricKey(
+                alg.0,
                 &mut key_handle,
                 std::ptr::null_mut(),
                 0,
                 key.as_ptr(),
                 key.len() as u32,
                 0,
-            );
-            if status != 0 {
-                BCryptCloseAlgorithmProvider(alg, 0);
-                return Err(io::Error::other(format!(
-                    "BCryptGenerateSymmetricKey failed: {status:#x}"
-                )));
-            }
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::other(format!(
+                "BCryptGenerateSymmetricKey failed: {status:#x}"
+            )));
+        }
+        // Declared after `alg`, so it is dropped (destroyed) first.
+        let sym_key = SymmetricKey(key_handle);
 
-            let mut auth_info: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO = std::mem::zeroed();
-            auth_info.cbSize = std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32;
-            auth_info.dwInfoVersion = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION;
-            auth_info.pbNonce = nonce.as_ptr() as *mut u8;
-            auth_info.cbNonce = nonce.len() as u32;
-            auth_info.pbAuthData = aad.as_ptr() as *mut u8;
-            auth_info.cbAuthData = aad.len() as u32;
-            auth_info.pbTag = tag.as_ptr() as *mut u8;
-            auth_info.cbTag = tag.len() as u32;
+        let auth_info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+            cbSize: size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+            dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+            pbNonce: nonce.as_ptr().cast_mut(),
+            cbNonce: nonce.len() as u32,
+            pbAuthData: aad.as_ptr().cast_mut(),
+            cbAuthData: aad.len() as u32,
+            pbTag: tag.as_ptr().cast_mut(),
+            cbTag: tag.len() as u32,
+            pbMacContext: std::ptr::null_mut(),
+            cbMacContext: 0,
+            cbAAD: 0,
+            cbData: 0,
+            dwFlags: 0,
+        };
 
-            let mut out = vec![0u8; ciphertext.len()];
-            let mut out_len: u32 = 0;
-            status = BCryptDecrypt(
-                key_handle,
+        let mut out = vec![0u8; ciphertext.len()];
+        let mut out_len: u32 = 0;
+        // SAFETY: `sym_key.0` is a live key; the input, nonce, AAD and tag
+        // pointers in `auth_info` borrow slices that outlive the call and are
+        // only read; `out` is writable for its length and `&mut out_len` is a
+        // valid out-pointer.
+        let status = unsafe {
+            BCryptDecrypt(
+                sym_key.0,
                 ciphertext.as_ptr(),
                 ciphertext.len() as u32,
-                &auth_info as *const _ as *const core::ffi::c_void,
+                std::ptr::from_ref(&auth_info).cast::<core::ffi::c_void>(),
                 std::ptr::null_mut(),
                 0,
                 out.as_mut_ptr(),
                 out.len() as u32,
                 &mut out_len,
                 0,
-            );
-            BCryptDestroyKey(key_handle);
-            BCryptCloseAlgorithmProvider(alg, 0);
-            if status != 0 {
-                // STATUS_AUTH_TAG_MISMATCH (0xC000A002) surfaces here on a bad tag.
-                return Err(io::Error::other(format!(
-                    "BCryptDecrypt(AES-GCM) failed: {status:#x}"
-                )));
-            }
-            out.truncate(out_len as usize);
-            Ok(out)
+            )
+        };
+        if status != 0 {
+            // STATUS_AUTH_TAG_MISMATCH (0xC000A002) surfaces here on a bad tag.
+            return Err(io::Error::other(format!(
+                "BCryptDecrypt(AES-GCM) failed: {status:#x}"
+            )));
         }
+        out.truncate(out_len as usize);
+        Ok(out)
     }
 
     /// Copy a NUL-terminated wide string (PCWSTR) into a UTF-16 byte buffer,
     /// including the terminator, as required by `BCryptSetProperty`.
+    ///
+    /// # Safety
+    ///
+    /// `s` must point to a valid, NUL-terminated UTF-16 string.
     unsafe fn pcwstr_bytes(s: windows_sys::core::PCWSTR) -> Vec<u8> {
         let mut len = 0usize;
-        while *s.add(len) != 0 {
+        // SAFETY: the caller guarantees `s` is NUL-terminated, so every offset
+        // up to and including the terminator is in bounds and readable.
+        while unsafe { *s.wrapping_add(len) } != 0 {
             len += 1;
         }
         // Include the terminating NUL.
-        let units = std::slice::from_raw_parts(s, len + 1);
+        // SAFETY: `len + 1` units, including the terminator, were just read.
+        let units = unsafe { std::slice::from_raw_parts(s, len + 1) };
         let mut bytes = Vec::with_capacity((len + 1) * 2);
         for u in units {
             bytes.extend_from_slice(&u.to_ne_bytes());

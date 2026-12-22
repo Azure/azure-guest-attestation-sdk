@@ -23,3 +23,15 @@ slow-timeout = { period = "30s", terminate-after = 2 }
 fail-fast = false
 # Produce JUnit XML for CI reporting
 # junit = { path = "target/nextest/ci/junit.xml" }
+
+# ---------- Agent profile ----------
+# Low-noise output for AI agents and scripted runs:
+#   cargo nextest run -p <pkg> --profile agent
+[profile.agent]
+# Hide PASS lines; show only slow, failing and flaky tests.
+status-level = "slow"
+final-status-level = "flaky"
+# Print failure output as soon as a test fails.
+failure-output = "immediate"
+# Report every failure in one run.
+fail-fast = false

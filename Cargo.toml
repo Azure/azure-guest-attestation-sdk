@@ -48,7 +48,6 @@ base64 = "0.22"
 hex = "0.4"
 sha2 = "0.10"
 sha1 = "0.10"
-digest = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 
@@ -65,20 +64,65 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "tl
 webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["std"] }
 webpki-roots = "1"
 
-# HTTP - rustls-tls (no OpenSSL) with blocking + json support
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
-
 # Windows
 windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_Foundation", "Win32_Security_Cryptography"] }
 
-# Internal crates
-azure-guest-attestation-sdk = { path = "crates/azure-guest-attestation-sdk" }
-azure-tpm = { path = "crates/azure-tpm" }
-
 # ---------------------------------------------------------------------------
-# Shared lints. Declares the custom `vtpm_tests` cfg (set via
-# RUSTFLAGS="--cfg vtpm_tests") so the `unexpected_cfgs` lint does not fire
-# under CI's `-Dwarnings`. Opt in per-crate with `[lints] workspace = true`.
+# Shared lints. Every workspace member opts in with `[lints] workspace = true`
+# (Cargo does not merge per-crate additions with `workspace = true`, so
+# crate-specific lints go in `#![warn(...)]` attributes in that crate root).
+#
+# Levels are `warn`: CI runs clippy with `-D warnings`, so these fail CI while
+# keeping local iteration fast. Lint *options* live in `clippy.toml`.
+#
+# Suppress a lint with `#[expect(lint, reason = "...")]`, never `#[allow]`
+# (enforced by `clippy::allow_attributes`): an `expect` that stops firing is
+# itself reported, so stale suppressions cannot accumulate.
 # ---------------------------------------------------------------------------
 [workspace.lints.rust]
+# Lint groups need a lower priority than individual lints so they apply first.
+future_incompatible = { level = "deny", priority = -2 }
+rust_2018_idioms = { level = "warn", priority = -2 }
+# Declares the custom `vtpm_tests` cfg (set via RUSTFLAGS="--cfg vtpm_tests").
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(vtpm_tests)'] }
+unsafe_op_in_unsafe_fn = "warn"
+# `unsafe` must be opted into per module with
+# `#![expect(unsafe_code, reason = "...")]` (or on the narrowest item), so the
+# set of modules containing unsafe code stays explicit and reviewed.
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+# No leftover debugging or placeholder code.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# No implicit panics in non-test code (tests are exempt via clippy.toml).
+panic = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+# Every `unsafe` block states why it is sound, one operation per block.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+# Suppressions are `#[expect(..., reason = "...")]`.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# Raw-pointer casts must state what changes (type, constness, ref -> ptr).
+ptr_as_ptr = "warn"
+ptr_cast_constness = "warn"
+ref_as_ptr = "warn"
+# Correctness / clarity lints adopted from openvmm.
+debug_assert_with_mut_call = "warn"
+filter_map_next = "warn"
+fn_params_excessive_bools = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+linkedlist = "warn"
+macro_use_imports = "warn"
+option_option = "warn"
+ref_option_ref = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+unnecessary_box_returns = "warn"

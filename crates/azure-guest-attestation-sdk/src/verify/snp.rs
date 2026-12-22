@@ -12,7 +12,7 @@ mod vcek;
 
 use super::crypto::{self, Cert, DigestAlg};
 use super::roots;
-use crate::tee_report::snp::{SnpReport, SNP_REPORT_SIZE};
+use crate::tee_report::snp::{SNP_REPORT_SIZE, SnpReport};
 use std::io;
 
 /// Number of leading report bytes covered by the signature (everything before
@@ -242,22 +242,37 @@ mod tests {
 
     pub(super) const REAL_FIXTURES: [RealFixture; 3] = [
         RealFixture {
-            name: "Milan", report: MILAN_REPORT, chain: MILAN_CHAIN, struct_version: 0,
-            version: 3, cpuid: [0x19, 0x01, 1], reported_tcb: 0xdb18_0000_0000_0004,
+            name: "Milan",
+            report: MILAN_REPORT,
+            chain: MILAN_CHAIN,
+            struct_version: 0,
+            version: 3,
+            cpuid: [0x19, 0x01, 1],
+            reported_tcb: 0xdb18_0000_0000_0004,
             measurement: "5b0ce64ad1c1f6375dbda5f760b98526ca1bcf91b8195091afc28e7b024251d68fe32e05af34048d6607678cd23283ff",
             report_data_prefix: "758a38582cd731e63bc3d28d9b890ce82c8214afa0edab1196c5a7c7ff87396b",
             chip_id_prefix: "7dd2dd89d69087a1",
         },
         RealFixture {
-            name: "Turin", report: TURIN_REPORT, chain: TURIN_CHAIN, struct_version: 1,
-            version: 5, cpuid: [0x1a, 0x02, 1], reported_tcb: 0x5a00_0000_0502_0301,
+            name: "Turin",
+            report: TURIN_REPORT,
+            chain: TURIN_CHAIN,
+            struct_version: 1,
+            version: 5,
+            cpuid: [0x1a, 0x02, 1],
+            reported_tcb: 0x5a00_0000_0502_0301,
             measurement: "12d40f252f43d99d78b15197400e266bd6b323c93d8fdfb61ccf2f30761d8708bc2f4b6dbcb8d3d769cd535c695938ab",
             report_data_prefix: "ab6a63f751fbf354f2bb6a3c12336e18caa1217c3d3b2cdcf57ffe2c21f69088",
             chip_id_prefix: "5b0f3945c57a2338",
         },
         RealFixture {
-            name: "Genoa", report: GENOA_REPORT, chain: GENOA_CHAIN, struct_version: 0,
-            version: 3, cpuid: [0x19, 0x11, 1], reported_tcb: 0x5417_0000_0000_000a,
+            name: "Genoa",
+            report: GENOA_REPORT,
+            chain: GENOA_CHAIN,
+            struct_version: 0,
+            version: 3,
+            cpuid: [0x19, 0x11, 1],
+            reported_tcb: 0x5417_0000_0000_000a,
             measurement: "aa7c9da55c1386e5b1653b125978beda7b3f95a85aeb0f9ddbbdb783ce056a28c9d021da239c34a58c3a657654270eef",
             report_data_prefix: "5425c3b2c2dc328920baca037dd6cce869d1297a8a63a70f111dd64f20d25951",
             chip_id_prefix: "fb05db7e1aedd703",
@@ -298,11 +313,11 @@ mod tests {
         use openssl::asn1::{Asn1Object, Asn1OctetString, Asn1Time};
         use openssl::ec::{EcGroup, EcKey};
         use openssl::ecdsa::EcdsaSig;
-        use openssl::hash::{hash, MessageDigest};
+        use openssl::hash::{MessageDigest, hash};
         use openssl::nid::Nid;
         use openssl::pkey::{PKey, Private};
         use openssl::x509::extension::BasicConstraints;
-        use openssl::x509::{X509Builder, X509Extension, X509NameBuilder, X509};
+        use openssl::x509::{X509, X509Builder, X509Extension, X509NameBuilder};
 
         fn p384_key() -> PKey<Private> {
             ec_key(Nid::SECP384R1)
@@ -479,14 +494,16 @@ mod tests {
             crypto::verify_cert_chain(&certs[0], &certs[1..], std::slice::from_ref(root)).unwrap();
             let r = le_to_be(&report[0x2a0..0x2e8]);
             let s = le_to_be(&report[0x2e8..0x330]);
-            assert!(crypto::ecdsa_verify_raw(
-                &certs[0],
-                DigestAlg::Sha384,
-                &report[..SNP_SIGNED_LEN],
-                &r,
-                &s,
-            )
-            .unwrap());
+            assert!(
+                crypto::ecdsa_verify_raw(
+                    &certs[0],
+                    DigestAlg::Sha384,
+                    &report[..SNP_SIGNED_LEN],
+                    &r,
+                    &s,
+                )
+                .unwrap()
+            );
             let err = verify(report, chain, root).expect_err(message);
             assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{message}: {err}");
             assert!(err.to_string().contains(message), "{message}: {err}");

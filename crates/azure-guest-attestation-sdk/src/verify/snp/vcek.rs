@@ -72,7 +72,7 @@ pub(super) fn validate(der: &[u8], report: &SnpReport) -> io::Result<()> {
         || algorithm
             .parameters
             .as_ref()
-            .filter(|parameters| parameters.tag() == x509_parser::der_parser::ber::Tag::Oid)
+            .filter(|parameters| parameters.tag() == der_parser::ber::Tag::Oid)
             .and_then(|parameters| parameters.as_oid().ok())
             .is_none_or(|oid| oid.to_id_string() != "1.3.132.0.34")
     {

@@ -5,7 +5,7 @@
 //! Azure Resource Manager's list of default attestation providers.
 
 use super::GENERATED_PATH;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use azure_guest_attestation_sdk::endpoint::shared_endpoints;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -282,11 +282,13 @@ mod tests {
                 "{uri}"
             );
         }
-        assert!(parse_default_providers(&provider(
-            "east-us",
-            "https://sharedeus.eus.attest.azure.net"
-        ))
-        .is_err());
+        assert!(
+            parse_default_providers(&provider(
+                "east-us",
+                "https://sharedeus.eus.attest.azure.net"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

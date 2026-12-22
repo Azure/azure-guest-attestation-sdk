@@ -84,8 +84,8 @@ cargo test -p azure-guest-attestation-sdk --lib
 #### Lints & formatting
 
 ```bash
-cargo clippy -p azure-guest-attestation-sdk -- -D warnings
-cargo fmt -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
 ```
 
 #### Miri (undefined-behavior check)
@@ -137,14 +137,59 @@ a single TPM instance within `cargo test`.
 
 ### Style
 
-- Follow standard Rust formatting (`cargo fmt`)
-- Use `cargo clippy` and address all warnings
+- Follow standard Rust formatting (`cargo fmt --all`); `rustfmt.toml` only
+  sets `newline_style = "Unix"`
+- Use LF line endings everywhere (enforced by `.gitattributes`). `.pem` trust
+  anchors are marked `-text` so their bytes are never rewritten.
+- Use `cargo clippy` and address all warnings (see [Lints](#lints) below)
 - Add rustdoc comments for all public items
-- Include license headers in all source files:
+- Include license headers in all source files (checked by
+  `scripts/check-license-headers.sh` in CI and the pre-commit hook):
   ```rust
   // Copyright (c) Microsoft Corporation.
   // Licensed under the MIT License.
   ```
+
+### Lints
+
+Shared rustc and clippy lints live in `[workspace.lints]` in the root
+`Cargo.toml`; every member opts in with `[lints] workspace = true`. They are
+`warn` locally and fail CI through `-D warnings`. Key rules:
+
+- **Suppress with `#[expect(lint, reason = "...")]`, never `#[allow]`.** An
+  `expect` that stops firing is itself reported, so stale suppressions get
+  removed. Use the narrowest scope that works, and `cfg_attr(...)` when a lint
+  only fires on some platforms or builds.
+- **No implicit panics in library or tool code** (`unwrap`, `expect`,
+  `panic!`, `todo!`, `unimplemented!`, `dbg!`). Return an error instead. Keep
+  a panic only where returning an error would change a public API (for
+  example an infallible constructor with a documented `# Panics` section), and
+  mark it with `#[expect(clippy::expect_used, reason = "...")]`. `#[test]`
+  functions and `#[cfg(test)]` modules are exempt via `clippy.toml`.
+- **Every `unsafe` block has a `// SAFETY:` comment** and contains exactly one
+  unsafe operation. Calls inside an `unsafe fn` still need their own
+  `unsafe { }` block. Prefer RAII wrappers for FFI handles. injectorpp test
+  modules suppress both unsafe lints once at module level.
+- **Byte-to-struct reads validate every field first.** Before
+  `read_unaligned` turns bytes into a struct, check any field that is not
+  valid for every bit pattern (enums, `bool`, `char`, references, `NonZero*`).
+  For example, `CvmAttestationReport::parse_with_runtime_claims` checks its
+  enum discriminants. The `SAFETY:` comment must say how each such field
+  was checked; "plain data" is only true when every field is an integer,
+  byte array, or bitfield.
+- **`unsafe` is opt-in per module.** `unsafe_code` is denied workspace-wide.
+  A module that needs unsafe code declares
+  `#[expect(unsafe_code, reason = "...")]` on the narrowest scope: a whole
+  FFI module, otherwise the function or test module. Keep it next to the
+  item's own `#[cfg]` so it is never unfulfilled on another platform.
+- **Public types implement `Debug`.** Write it by hand where a field holds
+  secret material (for example TPM auth values) and redact that field.
+- **Library crates do not print.** `azure-tpm` and the SDK also enable
+  `clippy::print_stdout` and `clippy::print_stderr`; use `tracing` instead.
+- **HTTP clients come from `crypto::http_client_builder()`.** `clippy.toml`
+  bans constructing `reqwest` clients directly, so every client uses the
+  selected backend's TLS provider (for example SymCrypt). It also bans
+  `canonicalize`; use `std::path::absolute` instead.
 
 ### Testing
 
