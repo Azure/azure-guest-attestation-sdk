@@ -93,8 +93,9 @@ To release:
 4. After publication succeeds, create the GitHub release for the SDK tag.
    A companion `azure-tpm-v<VERSION>` source tag may point to the same commit.
 
-The workflow uses public Cargo 1.99.0 to package both libraries together
-before either version is published; this does not change the Rust 1.90 MSRV.
+The workflow packages both libraries together with the toolchain pinned in
+`rust-toolchain.toml` before either version is published; this does not change
+the Rust 1.90 MSRV.
 Verified archives and checksums are retained as Actions artifacts **before**
 requesting a short-lived crates.io token through GitHub OIDC. No long-lived
 Cargo token or `CARGO_REGISTRY_TOKEN` repository secret is required.

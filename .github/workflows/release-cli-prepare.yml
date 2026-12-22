@@ -32,9 +32,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
-  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
-  RUST_TOOLCHAIN: "1.100.1"
   CRATE: azure-guest-attest
   MANIFEST: tools/azure-guest-attest/Cargo.toml
 
@@ -47,9 +44,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
 
       - name: Install cargo-edit
         # Not in install-action's checksum-verified manifest; build the pinned

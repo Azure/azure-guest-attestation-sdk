@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows; local composite actions (which pin
+    # dtolnay/rust-toolchain) must be listed separately.
+    directories: ["/", "/.github/actions/*"]
     groups:
       github-actions:
         patterns: ["*"]

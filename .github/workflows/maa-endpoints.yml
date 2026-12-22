@@ -27,9 +27,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
-  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
-  RUST_TOOLCHAIN: "1.100.1"
   ISSUE_TITLE: "MAA endpoint check failing"
 
 jobs:
@@ -41,9 +38,7 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Check endpoints

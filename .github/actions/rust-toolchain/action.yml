@@ -1,0 +1,54 @@
+name: Install Rust toolchain
+description: >
+  Install the repository's pinned Rust toolchain (rust-toolchain.toml) through
+  dtolnay/rust-toolchain, so CI and local builds share one version source.
+
+inputs:
+  toolchain:
+    description: >
+      Empty (default) for the channel pinned in rust-toolchain.toml, or an
+      explicit toolchain such as a dated nightly.
+    required: false
+    default: ''
+  components:
+    description: Comma-separated extra components (e.g. llvm-tools-preview).
+    required: false
+    default: ''
+  targets:
+    description: Comma-separated extra targets (e.g. x86_64-unknown-linux-musl).
+    required: false
+    default: ''
+
+outputs:
+  name:
+    description: Installed toolchain, for `cargo +<name>` when it is not the pinned one.
+    value: ${{ steps.resolve.outputs.name }}
+
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        REQUESTED: ${{ inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$REQUESTED" ]]; then
+          name="$REQUESTED"
+        else
+          if [[ ! -f rust-toolchain.toml ]]; then
+            echo "::error::rust-toolchain.toml not found; check out the repository first" >&2
+            exit 1
+          fi
+          name=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [[ -z "$name" || "$name" == *$'\n'* ]]; then
+            echo "::error::expected exactly one channel in rust-toolchain.toml" >&2
+            exit 1
+          fi
+        fi
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      with:
+        toolchain: ${{ steps.resolve.outputs.name }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
