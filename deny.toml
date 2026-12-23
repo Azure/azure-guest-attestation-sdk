@@ -49,9 +49,10 @@ skip = [
 ]
 
 [sources]
-# Only allow crates from crates.io or specific git repos.
+# Only allow crates from crates.io or the git repos listed below; any other
+# git source fails the check.
 unknown-registry = "deny"
-unknown-git = "allow"
+unknown-git = "deny"
 allow-git = [
     "https://github.com/microsoft/ms-tpm-20-ref-rs",
 ]

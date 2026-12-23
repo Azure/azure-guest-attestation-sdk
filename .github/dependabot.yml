@@ -1,10 +1,35 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows; local composite actions (which pin
+    # dtolnay/rust-toolchain) must be listed separately.
+    directories: ["/", "/.github/actions/*"]
     groups:
       github-actions:
         patterns: ["*"]
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  # Workspace manifests and Cargo.lock. The cooldown keeps freshly published
+  # (and possibly compromised) crate versions out of update PRs for a week;
+  # Dependabot security updates are not subject to it.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  # Bumps the pinned toolchain in rust-toolchain.toml (not the MSRV, which is
+  # rust-version in Cargo.toml). The PR runs full CI, so new clippy lints
+  # surface there rather than on a contributor's machine.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
     schedule:
       interval: "weekly"
     cooldown:

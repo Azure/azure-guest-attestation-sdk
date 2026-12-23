@@ -18,11 +18,6 @@ on:
   schedule:
     - cron: '31 2 * * 5'
 
-env:
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
-  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
-  RUST_TOOLCHAIN: "1.100.1"
-
 jobs:
   rust-clippy-analyze:
     name: Run rust-clippy analyzing
@@ -36,13 +31,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+        uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
 
       - name: Install required cargo
-        run: cargo install clippy-sarif sarif-fmt
+        run: cargo install clippy-sarif@0.8.0 sarif-fmt@0.8.0 --locked
 
       - name: Run rust-clippy
         # Backend combinations are linted in CI; --all-features is invalid.

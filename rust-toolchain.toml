@@ -1,0 +1,8 @@
+# Single source of truth for the Rust toolchain used by CI, release workflows
+# (via .github/actions/rust-toolchain), and local builds. Bump deliberately;
+# Dependabot opens PRs for new releases. The MSRV is `rust-version` in
+# Cargo.toml and is checked separately.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

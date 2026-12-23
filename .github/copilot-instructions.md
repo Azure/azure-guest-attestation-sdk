@@ -93,7 +93,7 @@ constraints (§4), and the CI contract (§2).  Never delegate those.
 |------|-------|
 | Language | Rust (edition 2021) |
 | MSRV | **1.90** — every change must compile on Rust 1.90 |
-| CI toolchain | CI and release workflows pin **Rust 1.100.1** (`RUST_TOOLCHAIN` / `RUSTUP_TOOLCHAIN` in each workflow; MSRV job uses 1.90). Local toolchains are not pinned — a newer local clippy may report lints CI does not. Bump the pin deliberately, in all workflows at once. |
+| Toolchain | **Rust 1.100.1**, pinned once in `rust-toolchain.toml` and used automatically by local `cargo` and by every workflow (through `.github/actions/rust-toolchain`). Bump only that file. The MSRV jobs read `rust-version` from `Cargo.toml` and select it with `cargo +<version>`. |
 | Workspace members | `crates/azure-tpm` (TPM crate), `crates/azure-guest-attestation-sdk` (SDK), `tools/azure-guest-attest` (CLI), `tools/azure-guest-attest-web` (Web tool), `tools/azure-guest-local-verify` (offline verification CLI), `tools/azure-tpm-tool` (TPM operations CLI), `xtask` (repository maintenance tasks via `cargo xtask`, not published). `crates/azure-tpm-testkit` is **excluded** from the workspace (reference-TPM test harness, not published). |
 | CI | `.github/workflows/ci.yml` — runs on **both** `ubuntu-latest` and `windows-latest` |
 | Pre-commit hook | `.githooks/pre-commit` — must mirror CI flags exactly |
@@ -109,8 +109,9 @@ Every commit **must** pass all of the following before push.  These are the
 > everything.  The `fmt` job always runs.  Code paths that trigger the full
 > suite: `crates/**`, `tools/**`, `Cargo.toml`, `Cargo.lock`,
 > `rust-toolchain.toml`, `clippy.toml`, `.cargo/config.toml`,
-> `.config/nextest.toml`, `.github/workflows/ci.yml`.  When adding a file
-> that changes how cargo, clippy, or nextest behaves, add it to this filter.
+> `.config/nextest.toml`, `.github/actions/**`, `.github/workflows/ci.yml`.
+> When adding a file that changes how cargo, clippy, or nextest behaves,
+> add it to this filter.
 
 ### 2.1 Format and license headers
 

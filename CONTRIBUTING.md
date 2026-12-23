@@ -6,7 +6,9 @@ Thank you for your interest in contributing to the Azure Guest Attestation SDK!
 
 ### Prerequisites
 
-- **Rust**: Install via [rustup](https://rustup.rs/) (stable toolchain, MSRV 1.90)
+- **Rust**: Install via [rustup](https://rustup.rs/). The toolchain is pinned in
+  `rust-toolchain.toml`, so rustup selects (and installs) the same version CI
+  uses. MSRV is 1.90.
 - **cargo-nextest** (recommended): `cargo install cargo-nextest`
 - **Perl**: Required for vTPM tests (vendored OpenSSL build) –
   [Strawberry Perl](https://strawberryperl.com/) on Windows

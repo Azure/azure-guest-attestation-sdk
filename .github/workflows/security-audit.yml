@@ -1,0 +1,31 @@
+name: Scheduled security audit
+
+# CI only checks advisories when code changes. This workflow re-checks main's
+# already-merged lockfile daily so a newly published RustSec advisory is caught
+# without waiting for the next code change.
+#
+# Release branches (release/<MAJOR>.<MINOR>.x) are not audited here: checking
+# out another ref in a scheduled run would execute its code with default-branch
+# privileges (such as Actions cache writes).
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
+      - run: cargo deny --locked --features native,symcrypt,verify check advisories

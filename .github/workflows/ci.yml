@@ -11,9 +11,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pinned Rust toolchain. Bump deliberately, in the same PR for every
-  # workflow that pins RUST_TOOLCHAIN / RUSTUP_TOOLCHAIN.
-  RUST_TOOLCHAIN: "1.100.1"
   RUSTFLAGS: -Dwarnings
 
 jobs:
@@ -43,6 +40,7 @@ jobs:
               - 'clippy.toml'
               - '.cargo/config.toml'
               - '.config/nextest.toml'
+              - '.github/actions/**'
               - '.github/workflows/ci.yml'
 
   # --------------------------------------------------------------------------
@@ -53,9 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt
       - run: cargo fmt --all -- --check
       - name: Check license headers
@@ -75,9 +72,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -96,9 +92,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --workspace
       - run: cargo test --workspace
@@ -119,9 +113,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy -p azure-guest-attestation-sdk --no-default-features --features native,verify --all-targets -- -D warnings
@@ -144,9 +137,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -204,6 +196,7 @@ jobs:
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
+          fallback: none
       - name: SymCrypt reference-TPM integration
         run: cargo nextest run -p azure-guest-attestation-sdk --no-default-features --features symcrypt,verify
         env:
@@ -320,11 +313,15 @@ jobs:
             if (Test-Path -LiteralPath $appDll) { Remove-Item -LiteralPath $appDll }
             Remove-Item "$isolated/probe.exe"
           }
+      - name: Install MSRV toolchain (rust-version in Cargo.toml)
+        if: runner.os == 'Linux'
+        id: msrv
+        uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: msrv
       - name: SymCrypt MSRV (Linux)
         if: runner.os == 'Linux'
-        run: |
-          rustup toolchain install 1.90 --profile minimal
-          cargo +1.90 check --workspace --no-default-features --features symcrypt
+        run: cargo +${{ steps.msrv.outputs.name }} check --workspace --no-default-features --features symcrypt
 
   # --------------------------------------------------------------------------
   # vTPM integration tests (skipped on doc-only changes)
@@ -340,9 +337,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # Perl is pre-installed on GitHub runners, but ensure Strawberry Perl
@@ -360,6 +355,7 @@ jobs:
         uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
+          fallback: none
 
       - name: Run vTPM tests (nextest)
         run: cargo nextest run -p azure-guest-attestation-sdk
@@ -386,7 +382,7 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
           toolchain: ${{ env.MIRI_TOOLCHAIN }}
           components: miri, rust-src
@@ -395,6 +391,7 @@ jobs:
         uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.150
+          fallback: none
       - run: cargo +${{ env.MIRI_TOOLCHAIN }} miri setup
       # nextest runs each test in its own Miri process, so one failure does not
       # hide the rest and tests run in parallel.
@@ -404,15 +401,20 @@ jobs:
   # MSRV check (skipped on doc-only changes)
   # --------------------------------------------------------------------------
   msrv:
-    name: MSRV (Rust 1.90)
+    name: MSRV
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@06e5a564a0556e338780f5aecf2e7dcc9b267f07 # 1.90
+      # The MSRV is `rust-version` in Cargo.toml. rust-toolchain.toml overrides
+      # the default toolchain, so select it explicitly with `cargo +<version>`.
+      - uses: ./.github/actions/rust-toolchain
+        id: msrv
+        with:
+          toolchain: msrv
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo check --workspace
+      - run: cargo +${{ steps.msrv.outputs.name }} check --workspace
 
   # --------------------------------------------------------------------------
   # Documentation build (skipped on doc-only changes — runs cargo doc)
@@ -426,9 +428,7 @@ jobs:
       RUSTDOCFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --workspace --no-deps
 
@@ -442,13 +442,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
+      - uses: ./.github/actions/rust-toolchain
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@3597834a0a5e3e38f058c7b6dc454f0aa1a25609 # cargo-llvm-cov
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-llvm-cov@0.9.4
+          fallback: none
       - name: Run tests and check coverage threshold
         env:
           RUSTFLAGS: --cfg vtpm_tests
@@ -477,12 +479,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust-toolchain
       # Install the cargo-deny binary directly (prebuilt) instead of the
       # Docker-based cargo-deny-action, whose image build is flaky in CI.
-      - uses: taiki-e/install-action@37f7c5781271959fb65b6b35224e28652ff2b63d # v2.87.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
-          tool: cargo-deny
-      - run: cargo deny check
+          tool: cargo-deny@0.22.3
+          fallback: none
+      - run: cargo deny --locked --features native,symcrypt,verify check
