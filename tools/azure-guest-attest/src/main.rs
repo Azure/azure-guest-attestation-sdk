@@ -20,6 +20,7 @@ use azure_guest_attestation_sdk::tee_report::td_quote::{
     ParsedTdQuote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
     TdQuotePckCertChain, TdQuoteSignatureMode, parse_td_quote_with_options, pretty_td_quote,
 };
+use azure_guest_attestation_sdk::tpm::UserData;
 use azure_guest_attestation_sdk::tpm::attestation::{get_ak_cert, get_ak_pub};
 use azure_guest_attestation_sdk::tpm::attestation::{
     get_ak_cert_trimmed, get_cvm_report_raw, get_tee_report_and_type, get_user_data_nv,
@@ -526,23 +527,7 @@ fn main() -> anyhow::Result<()> {
             // Always attempt to read and display NV user data index contents after report generation.
             match get_user_data_nv(&tpm) {
                 Ok(Some(data)) => {
-                    writeln!(writer, "User Data NV Index: defined")?;
-                    if data.is_empty() {
-                        writeln!(writer, "  (empty / all zero bytes)")?;
-                    } else {
-                        // Hex representation
-                        writeln!(
-                            writer,
-                            "  Hex ({} bytes): {}",
-                            data.len(),
-                            hex::encode(&data)
-                        )?;
-                        // UTF-8 (lossy) preview
-                        let utf8_preview = String::from_utf8_lossy(&data);
-                        // Escape newlines for a concise single-line preview
-                        let escaped = utf8_preview.replace('\n', "\\n").replace('\r', "\\r");
-                        writeln!(writer, "  UTF-8 (lossy): {escaped}")?;
-                    }
+                    write_user_data_nv(&mut writer, &data)?;
                 }
                 Ok(None) => {
                     writeln!(writer, "User Data NV Index: (not defined)")?;
@@ -1888,6 +1873,29 @@ fn normalize_pcrs_with_default(pcrs: &[u32]) -> anyhow::Result<Vec<u32>> {
     }
 }
 
+fn write_user_data_nv(writer: &mut dyn Write, user_data: &UserData<'_>) -> io::Result<()> {
+    let data = user_data.as_bytes();
+    writeln!(writer, "User Data NV Index: defined")?;
+    if data.iter().all(|&byte| byte == 0) {
+        writeln!(writer, "  (empty / all zero bytes)")?;
+    } else {
+        writeln!(
+            writer,
+            "  Hex ({} bytes): {}",
+            data.len(),
+            hex::encode(data)
+        )?;
+        let utf8_preview = String::from_utf8_lossy(data);
+        // Keep line breaks and NUL padding visible in the preview.
+        let escaped = utf8_preview
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\0', "\\0");
+        writeln!(writer, "  UTF-8 (lossy): {escaped}")?;
+    }
+    Ok(())
+}
+
 fn write_spec_overview(writer: &mut dyn Write, spec: &SpecIdEvent) -> io::Result<()> {
     writeln!(
         writer,
@@ -2091,6 +2099,30 @@ mod tests {
     use core::mem::size_of;
     use serde_json::json;
     use std::path::PathBuf;
+
+    #[test]
+    fn user_data_nv_output_preserves_zero_padding() {
+        let padded = UserData::try_from(b"A".as_slice()).unwrap().to_nv_bytes();
+        let data = UserData::try_from(padded.as_slice()).unwrap();
+        let mut output = Vec::new();
+        write_user_data_nv(&mut output, &data).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                "User Data NV Index: defined\n  Hex (64 bytes): 41{}\n  UTF-8 (lossy): A{}\n",
+                "00".repeat(63),
+                "\\0".repeat(63),
+            )
+        );
+
+        let data = UserData::try_from(vec![0; 64]).unwrap();
+        let mut output = Vec::new();
+        write_user_data_nv(&mut output, &data).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "User Data NV Index: defined\n  (empty / all zero bytes)\n"
+        );
+    }
 
     #[test]
     fn guest_user_data_verification_requires_explicit_input() {

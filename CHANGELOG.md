@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tpm::UserData` validates the 64-byte user-data limit, borrows input slices or
+  takes ownership of vectors, and provides NV encoding and owned readback through
+  `UserData::read_from_nv`. `into_owned` detaches borrowed data when needed.
+
 - Optional `symcrypt` backend for SDK/TPM primitives, explicit rustls TLS,
   pinned-root offline verification, and the workspace tools. Native library
   setup, deployment boundaries, and backend selection are documented in
@@ -76,6 +80,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `AttestOptions::user_data` and `PlatformAttestOptions::user_data`.
 
 ### Changed
+
+- **Breaking:** `tpm::attestation::get_user_data_nv` now returns
+  `io::Result<Option<UserData<'static>>>` instead of
+  `io::Result<Option<Vec<u8>>>`, and no longer trims trailing zeroes. Successful
+  reads are normalized to 64 bytes by zero-padding shorter contents; all-zero
+  contents remain 64 zero bytes. Missing indices still return `None`; oversized
+  contents return `InvalidData`, and TPM failures remain errors. Use `as_bytes()`
+  to borrow the result or `into_bytes()` to recover a vector. Compare readback
+  with `input.to_nv_bytes()`, not the original unpadded slice. The `cvm-report`
+  CLI displays the complete nonzero NV value in hex and escapes NULs in its text
+  preview.
 
 - IMDS/MAA initialization no longer falls back to an
   untimed HTTP client if constructing the selected client fails.

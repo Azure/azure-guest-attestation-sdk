@@ -369,7 +369,7 @@ fn user_data_nv_absent_on_fresh_tpm() {
             // (shouldn't happen with nextest, but handle gracefully)
             eprintln!(
                 "user_data NV index already exists with {} bytes",
-                data.len()
+                data.as_bytes().len()
             );
         }
         Err(e) => {
