@@ -62,4 +62,4 @@ sha2.workspace = true
 # instead (a dev-dependency cycle prevents this crate from using it).
 [target.'cfg(vtpm_tests)'.dev-dependencies]
 ms-tpm-20-ref = { git = "https://github.com/microsoft/ms-tpm-20-ref-rs", features = ["vendored"] }
-getrandom = { version = "0.2" }
+getrandom = { version = "0.4" }
