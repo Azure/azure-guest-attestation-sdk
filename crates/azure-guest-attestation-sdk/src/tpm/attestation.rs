@@ -281,13 +281,24 @@ pub fn decrypt_with_ephemeral_key(
 ///
 /// Conversion from a slice borrows its bytes; conversion from a [`Vec`] takes
 /// ownership without copying. Both preserve the original length and trailing
-/// zeroes. [`Self::to_nv_bytes`] pads input only when producing its NV encoding.
+/// zeroes. Conversion from a 64-byte array is infallible and allocates owned
+/// storage. [`Self::to_nv_bytes`] pads input only when producing its NV encoding.
 ///
 /// [`Self::read_from_nv`] returns an owned, normalized 64-byte value. The original
 /// caller's input length cannot be recovered from the zero-padded NV contents.
 pub struct UserData<'a>(Cow<'a, [u8]>);
 
-impl UserData<'_> {
+impl<'a> UserData<'a> {
+    fn try_new(data: Cow<'a, [u8]>) -> io::Result<Self> {
+        if data.len() > 64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("user_data length {} exceeds 64 bytes", data.len()),
+            ));
+        }
+        Ok(Self(data))
+    }
+
     /// Borrow the bytes without padding or trimming.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -309,24 +320,13 @@ impl UserData<'_> {
         out[..self.0.len()].copy_from_slice(self.as_bytes());
         out
     }
-
-    fn validate_len(len: usize) -> io::Result<()> {
-        if len > 64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("user_data length {len} exceeds 64 bytes"),
-            ));
-        }
-        Ok(())
-    }
 }
 
 impl<'a> TryFrom<&'a [u8]> for UserData<'a> {
     type Error = io::Error;
 
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
-        Self::validate_len(data.len())?;
-        Ok(Self(Cow::Borrowed(data)))
+        Self::try_new(Cow::Borrowed(data))
     }
 }
 
@@ -334,8 +334,13 @@ impl TryFrom<Vec<u8>> for UserData<'static> {
     type Error = io::Error;
 
     fn try_from(data: Vec<u8>) -> Result<Self, Self::Error> {
-        Self::validate_len(data.len())?;
-        Ok(Self(Cow::Owned(data)))
+        Self::try_new(Cow::Owned(data))
+    }
+}
+
+impl From<[u8; 64]> for UserData<'static> {
+    fn from(data: [u8; 64]) -> Self {
+        Self(Cow::Owned(Vec::from(data)))
     }
 }
 
@@ -379,7 +384,7 @@ impl UserData<'static> {
     pub fn read_from_nv(tpm: &Tpm) -> io::Result<Option<Self>> {
         match tpm.find_nv_index(NV_INDEX_USER_DATA) {
             Ok(Some(_pub)) => {
-                let mut raw = match tpm.read_nv_index(NV_INDEX_USER_DATA) {
+                let raw = match tpm.read_nv_index(NV_INDEX_USER_DATA) {
                     Ok(b) => b,
                     Err(e) => {
                         return Err(io::Error::new(
@@ -388,17 +393,17 @@ impl UserData<'static> {
                         ));
                     }
                 };
-                Self::validate_len(raw.len()).map_err(|_| {
+                let len = raw.len();
+                let mut data = Self::try_from(raw).map_err(|_| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!(
-                            "user data NV index contains {} bytes; expected at most 64 bytes",
-                            raw.len()
+                            "user data NV index contains {len} bytes; expected at most 64 bytes"
                         ),
                     )
                 })?;
-                raw.resize(64, 0);
-                Ok(Some(Self(Cow::Owned(raw))))
+                data.0.to_mut().resize(64, 0);
+                Ok(Some(data))
             }
             Ok(None) => Ok(None),
             Err(e) => {
@@ -1022,6 +1027,16 @@ mod tests {
         let input = [0xAB; 64];
         let out = UserData::try_from(input.as_slice()).unwrap().to_nv_bytes();
         assert_eq!(out, input);
+    }
+
+    #[test]
+    fn user_data_from_array_preserves_all_bytes() {
+        let mut input = [0xAB; 64];
+        input[0] = 0;
+        input[63] = 0;
+        let data: UserData<'static> = UserData::from(input);
+        assert_eq!(data.as_bytes(), input.as_slice());
+        assert_eq!(data.to_nv_bytes(), input);
     }
 
     #[test]
