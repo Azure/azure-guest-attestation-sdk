@@ -494,8 +494,8 @@ pub fn get_tee_report_and_type(
     use crate::report::{
         CvmReportType, SNP_VM_REPORT_SIZE, TDX_VM_REPORT_SIZE, VBS_VM_REPORT_SIZE,
     };
-    let rtype = rep.runtime_claims_header.report_type;
-    let expected = match rtype {
+    let report_type = rep.runtime_claims_header.report_type;
+    let expected = match report_type {
         CvmReportType::VbsVmReport => VBS_VM_REPORT_SIZE,
         CvmReportType::SnpVmReport => SNP_VM_REPORT_SIZE,
         CvmReportType::TdxVmReport => TDX_VM_REPORT_SIZE,
@@ -505,7 +505,7 @@ pub fn get_tee_report_and_type(
     if expected > 0 {
         out.extend_from_slice(&rep.tee_report[..expected.min(rep.tee_report.len())]);
     }
-    Ok((out, rtype))
+    Ok((out, report_type))
 }
 
 // ---------------------------------------------------------------------------

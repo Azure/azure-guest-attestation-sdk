@@ -248,8 +248,11 @@ async fn api_diagnose() -> Json<ApiResponse> {
         if let Ok(tpm) = Tpm::open() {
             match attestation::get_cvm_report(&tpm, None) {
                 Ok((report, _claims)) => {
-                    let rtype = report.runtime_claims_header.report_type;
-                    info.insert("cvm_type".into(), serde_json::json!(format!("{rtype:?}")));
+                    let report_type = report.runtime_claims_header.report_type;
+                    info.insert(
+                        "cvm_type".into(),
+                        serde_json::json!(format!("{report_type:?}")),
+                    );
                 }
                 Err(e) => {
                     info.insert(
@@ -301,7 +304,7 @@ async fn api_cvm_report(params: axum::extract::Query<CvmReportParams>) -> Json<A
                 Err(e) => return ApiResponse::err(format!("Failed to parse CVM report: {e}")),
             };
 
-        let rtype = report.runtime_claims_header.report_type;
+        let report_type = report.runtime_claims_header.report_type;
         let rh = &report.report_header;
         let rch = &report.runtime_claims_header;
 
@@ -319,7 +322,7 @@ async fn api_cvm_report(params: axum::extract::Query<CvmReportParams>) -> Json<A
         );
 
         // Parse and pretty-print TEE report
-        let expected = match rtype {
+        let expected = match report_type {
             CvmReportType::SnpVmReport => azure_guest_attestation_sdk::report::SNP_VM_REPORT_SIZE,
             CvmReportType::TdxVmReport => azure_guest_attestation_sdk::report::TDX_VM_REPORT_SIZE,
             CvmReportType::VbsVmReport => azure_guest_attestation_sdk::report::VBS_VM_REPORT_SIZE,
@@ -327,7 +330,7 @@ async fn api_cvm_report(params: axum::extract::Query<CvmReportParams>) -> Json<A
         };
 
         if expected > 0 && expected <= report.tee_report.len() {
-            let tee_pretty = match rtype {
+            let tee_pretty = match report_type {
                 CvmReportType::SnpVmReport => {
                     let parsed = azure_guest_attestation_sdk::parse::snp_report(
                         &report.tee_report[..expected],
@@ -368,7 +371,7 @@ async fn api_cvm_report(params: axum::extract::Query<CvmReportParams>) -> Json<A
             serde_json::json!({
                 "data_size": rch.data_size,
                 "version": rch.version,
-                "report_type": format!("{rtype:?}"),
+                "report_type": format!("{report_type:?}"),
                 "report_data_hash_type": format!("{:?}", rch.report_data_hash_type),
                 "variable_data_size": rch.variable_data_size,
             }),
@@ -417,20 +420,20 @@ async fn api_tee_report(params: axum::extract::Query<TeeReportParams>) -> Json<A
             Err(e) => return ApiResponse::err(e),
         };
 
-        let (tee_bytes, rtype) = match attestation::get_tee_report_and_type(&tpm, ud_vec.as_deref())
-        {
-            Ok(r) => r,
-            Err(e) => return ApiResponse::err(format!("Failed to get TEE report: {e}")),
-        };
+        let (tee_bytes, report_type) =
+            match attestation::get_tee_report_and_type(&tpm, ud_vec.as_deref()) {
+                Ok(r) => r,
+                Err(e) => return ApiResponse::err(format!("Failed to get TEE report: {e}")),
+            };
 
         if tee_bytes.is_empty() {
             return ApiResponse::ok(serde_json::json!({
-                "report_type": format!("{rtype:?}"),
+                "report_type": format!("{report_type:?}"),
                 "message": "No TEE report payload for this report type"
             }));
         }
 
-        let pretty = match rtype {
+        let pretty = match report_type {
             CvmReportType::SnpVmReport => {
                 azure_guest_attestation_sdk::parse::snp_report(&tee_bytes)
                     .map(|r| azure_guest_attestation_sdk::parse::snp_report_pretty(&r))
@@ -450,7 +453,7 @@ async fn api_tee_report(params: axum::extract::Query<TeeReportParams>) -> Json<A
         };
 
         let mut result = serde_json::json!({
-            "report_type": format!("{rtype:?}"),
+            "report_type": format!("{report_type:?}"),
             "raw_hex": hex::encode(&tee_bytes),
             "size_bytes": tee_bytes.len(),
         });
@@ -854,9 +857,9 @@ async fn api_isolation_evidence() -> Json<ApiResponse> {
             Err(e) => return ApiResponse::err(format!("Failed to parse CVM report: {e}")),
         };
 
-        let rtype = parsed.runtime_claims_header.report_type;
+        let report_type = parsed.runtime_claims_header.report_type;
 
-        match rtype {
+        match report_type {
             CvmReportType::SnpVmReport => {
                 let imds = azure_guest_attestation_sdk::guest_attest::ImdsClient::new();
                 match imds.get_vcek_chain() {
@@ -878,7 +881,7 @@ async fn api_isolation_evidence() -> Json<ApiResponse> {
                 }))
             }
             _ => ApiResponse::ok(serde_json::json!({
-                "message": format!("No isolation evidence for report type {:?}", rtype)
+                "message": format!("No isolation evidence for report type {:?}", report_type)
             })),
         }
     })

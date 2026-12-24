@@ -440,15 +440,15 @@ fn main() -> anyhow::Result<()> {
                 use azure_guest_attestation_sdk::report::{
                     CvmReportType, SNP_VM_REPORT_SIZE, TDX_VM_REPORT_SIZE, VBS_VM_REPORT_SIZE,
                 };
-                let rtype = rep.runtime_claims_header.report_type;
-                let expected = match rtype {
+                let report_type = rep.runtime_claims_header.report_type;
+                let expected = match report_type {
                     CvmReportType::SnpVmReport => SNP_VM_REPORT_SIZE,
                     CvmReportType::TdxVmReport => TDX_VM_REPORT_SIZE,
                     CvmReportType::VbsVmReport => VBS_VM_REPORT_SIZE,
                     CvmReportType::TvmReport | CvmReportType::Invalid => 0,
                 };
                 if expected > 0 && expected <= rep.tee_report.len() {
-                    match rtype {
+                    match report_type {
                         CvmReportType::SnpVmReport => {
                             if let Ok(r) =
                                 azure_guest_attestation_sdk::parse::snp_report(&rep.tee_report)
@@ -482,7 +482,7 @@ fn main() -> anyhow::Result<()> {
                     writeln!(
                         writer,
                         "(No TEE report body to decode for type {:?})",
-                        rtype
+                        report_type
                     )?;
                 }
             }
@@ -682,7 +682,7 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::TeeReport(args) => {
             use azure_guest_attestation_sdk::report::CvmReportType;
-            let (tee_bytes, rtype) = if let Some(path) = &args.report {
+            let (tee_bytes, report_type) = if let Some(path) = &args.report {
                 let report_type = match args.report_type.context("--type is required with PATH")? {
                     SavedReportKind::Snp => CvmReportType::SnpVmReport,
                     SavedReportKind::Tdx => CvmReportType::TdxVmReport,
@@ -695,7 +695,7 @@ fn main() -> anyhow::Result<()> {
                 let tpm = Tpm::open().context("Failed to open TPM")?;
                 get_tee_report_and_type(&tpm, Some(&ud_vec))?
             };
-            write_tee_report(&args, &tee_bytes, rtype, &mut writer)?;
+            write_tee_report(&args, &tee_bytes, report_type, &mut writer)?;
         }
         Commands::TdQuote {
             quote,
@@ -781,8 +781,8 @@ fn main() -> anyhow::Result<()> {
                     &raw_report,
                 )?;
             use azure_guest_attestation_sdk::report::CvmReportType;
-            let rtype = parsed.runtime_claims_header.report_type;
-            match rtype {
+            let report_type = parsed.runtime_claims_header.report_type;
+            match report_type {
                 CvmReportType::SnpVmReport => {
                     let client = azure_guest_attestation_sdk::guest_attest::ImdsClient::new();
                     match client.get_vcek_chain() {
@@ -820,7 +820,7 @@ fn main() -> anyhow::Result<()> {
                 _ => writeln!(
                     writer,
                     "Unsupported report type {:?} for isolation evidence",
-                    rtype
+                    report_type
                 )?,
             }
         }
