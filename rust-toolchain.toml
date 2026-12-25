@@ -3,6 +3,6 @@
 # Dependabot opens PRs for new releases. The MSRV is `rust-version` in
 # Cargo.toml and is checked separately.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 components = ["clippy", "rustfmt"]
 profile = "minimal"
