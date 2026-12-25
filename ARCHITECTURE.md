@@ -119,7 +119,9 @@ crates/azure-guest-attestation-sdk/src/
 │   └── tdx.rs        # TDX quote and certificate-chain verification
 └── tpm/
     ├── mod.rs         # Re-exports from azure-tpm + attestation module
-    └── attestation.rs # Azure-specific: AK management, CVM reports, PCR quotes, ephemeral keys
+    ├── attestation.rs # Azure-specific: AK management, CVM reports, PCR quotes, ephemeral keys
+    └── attestation/
+        └── user_data.rs # Private: checked UserData, NV readback and staging
 ```
 
 ## Key Design Decisions

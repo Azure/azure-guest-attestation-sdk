@@ -22,17 +22,24 @@ use std::io;
 use azure_tpm::commands::TpmCommandExt;
 use azure_tpm::device::Tpm;
 use azure_tpm::helpers::hex_fmt;
-use azure_tpm::types::NvPublic;
-use azure_tpm::types::TpmaNvBits;
 use azure_tpm::types::TpmtRsaDecryptScheme;
 use azure_tpm::types::TpmtSignature;
 use azure_tpm::types::{
-    ALG_SHA256, Hierarchy, ecc_unrestricted_signing_public, rsa_restricted_signing_public,
+    Hierarchy, ecc_unrestricted_signing_public, rsa_restricted_signing_public,
     rsa_unrestricted_sign_decrypt_public_with_policy,
 };
 
 use crate::report::CvmAttestationReport;
 use crate::report::RuntimeClaims;
+
+mod user_data;
+
+pub use user_data::{UserData, get_user_data_nv};
+
+use user_data::ensure_user_data_index_and_write;
+
+#[cfg(all(test, vtpm_tests))]
+pub(crate) use user_data::USER_DATA_TEST_LOCK;
 
 // ---------------------------------------------------------------------------
 // Azure-specific persistent handles
@@ -50,7 +57,6 @@ pub const ECC_SIGNING_KEY_PERSISTENT_HANDLE: u32 = 0x81000010;
 
 const NV_INDEX_AK_CERT: u32 = 0x1c101d0;
 const NV_INDEX_CVM_REPORT: u32 = 0x1400001;
-const NV_INDEX_USER_DATA: u32 = 0x1400002;
 
 // ---------------------------------------------------------------------------
 // Ephemeral key
@@ -273,46 +279,8 @@ pub fn decrypt_with_ephemeral_key(
 }
 
 // ---------------------------------------------------------------------------
-// CVM report & user data NV operations
+// CVM report operations
 // ---------------------------------------------------------------------------
-
-/// Read (if present) the user data NV index contents (trim trailing zero padding).
-/// Returns Ok(None) if the NV index is not defined. The returned Vec length is the
-/// number of meaningful bytes (<=64). If the index exists but all bytes are zero
-/// this returns Some(Vec::new()).
-pub fn get_user_data_nv(tpm: &Tpm) -> io::Result<Option<Vec<u8>>> {
-    match tpm.find_nv_index(NV_INDEX_USER_DATA) {
-        Ok(Some(_pub)) => {
-            let raw = match tpm.read_nv_index(NV_INDEX_USER_DATA) {
-                Ok(b) => b,
-                Err(e) => {
-                    return Err(io::Error::new(
-                        e.kind(),
-                        format!("failed to read user data NV index: {e}"),
-                    ));
-                }
-            };
-            let meaningful_len = raw
-                .iter()
-                .rposition(|b| *b != 0)
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            let trimmed = raw[..meaningful_len].to_vec();
-            Ok(Some(trimmed))
-        }
-        Ok(None) => Ok(None),
-        Err(e) => {
-            if e.kind() == io::ErrorKind::NotFound {
-                Ok(None)
-            } else {
-                Err(io::Error::new(
-                    e.kind(),
-                    format!("failed to query user data NV index: {e}"),
-                ))
-            }
-        }
-    }
-}
 
 /// Get a CVM report + optional runtime claims with arbitrary user data (0..=64 bytes).
 /// Input will be zero padded out to 64 bytes before staging into the NV index backing user data.
@@ -331,15 +299,17 @@ pub fn get_cvm_report(
 /// because a report read after a failed write would not bind the requested
 /// user data. The raw report bytes are returned without parsing.
 pub fn get_cvm_report_raw(tpm: &Tpm, user_data: Option<&[u8]>) -> io::Result<Vec<u8>> {
-    if let Some(data) = user_data {
-        if data.len() > 64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("user_data length {} exceeds 64 bytes", data.len()),
-            ));
-        }
+    let user_data = user_data.map(UserData::try_from).transpose()?;
+    get_cvm_report_raw_checked(tpm, user_data)
+}
 
-        let padded = pad_user_data(data);
+/// Stage already-validated user data, if supplied, then read the raw CVM report.
+pub(crate) fn get_cvm_report_raw_checked(
+    tpm: &Tpm,
+    user_data: Option<UserData<'_>>,
+) -> io::Result<Vec<u8>> {
+    if let Some(data) = user_data {
+        let padded = data.to_nv_bytes();
         // Staging failure must be fatal: the caller's user_data reaches a
         // relying party only via the runtime claims that the platform derives
         // from this NV index, and report_data is a hash over those claims.
@@ -370,8 +340,8 @@ pub fn get_tee_report_and_type(
     use crate::report::{
         CvmReportType, SNP_VM_REPORT_SIZE, TDX_VM_REPORT_SIZE, VBS_VM_REPORT_SIZE,
     };
-    let rtype = rep.runtime_claims_header.report_type;
-    let expected = match rtype {
+    let report_type = rep.runtime_claims_header.report_type;
+    let expected = match report_type {
         CvmReportType::VbsVmReport => VBS_VM_REPORT_SIZE,
         CvmReportType::SnpVmReport => SNP_VM_REPORT_SIZE,
         CvmReportType::TdxVmReport => TDX_VM_REPORT_SIZE,
@@ -381,7 +351,7 @@ pub fn get_tee_report_and_type(
     if expected > 0 {
         out.extend_from_slice(&rep.tee_report[..expected.min(rep.tee_report.len())]);
     }
-    Ok((out, rtype))
+    Ok((out, report_type))
 }
 
 // ---------------------------------------------------------------------------
@@ -424,217 +394,18 @@ fn trim_der_certificate(full: Vec<u8>) -> Vec<u8> {
     }
 }
 
-fn define_user_data_index(tpm: &Tpm) -> io::Result<()> {
-    let attr_bits = TpmaNvBits::new()
-        .with_nv_ownerwrite(true)
-        .with_nv_authwrite(true)
-        .with_nv_ownerread(true)
-        .with_nv_authread(true);
-    let attrs: u32 = attr_bits.into();
-    let public = NvPublic {
-        nv_index: NV_INDEX_USER_DATA,
-        name_alg: ALG_SHA256,
-        attributes: attrs,
-        auth_policy: Vec::new(),
-        data_size: 64,
-    };
-    tracing::trace!(target: "guest_attest", nv_index = format_args!("0x{NV_INDEX_USER_DATA:08x}"), attrs = format_args!("0x{attrs:08x}"), "Defining user-data NV index");
-    if let Err(e) = tpm.nv_define_space(public, &[]) {
-        tracing::trace!(target: "guest_attest", error = %e, "Define attempt error");
-        return Err(e);
-    }
-
-    Ok(())
-}
-
-fn ensure_user_data_index_and_write(tpm: &Tpm, user_data: &[u8; 64]) -> io::Result<()> {
-    match tpm.find_nv_index(NV_INDEX_USER_DATA) {
-        Ok(Some(_)) => {}
-        Ok(None) => define_user_data_index(tpm)?,
-        Err(e) => {
-            tracing::debug!(target: "guest_attest", error = %e, "Failed to find user-data NV index; will attempt define");
-            define_user_data_index(tpm)?;
-        }
-    }
-
-    tpm.write_nv_index(NV_INDEX_USER_DATA, user_data)?;
-
-    Ok(())
-}
-
-fn pad_user_data(input: &[u8]) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    let len = input.len().min(64);
-    out[..len].copy_from_slice(&input[..len]);
-    out
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(all(test, vtpm_tests))]
-pub(crate) static USER_DATA_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[cfg(test)]
 mod tests {
-    struct FailingUserDataTpm;
-
-    impl azure_tpm::RawTpm for FailingUserDataTpm {
-        fn transmit_raw(&self, _command: &[u8]) -> std::io::Result<Vec<u8>> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "injected TPM failure",
-            ))
-        }
-    }
-
-    #[test]
-    fn requested_user_data_staging_failure_is_fatal() {
-        use crate::client::{AttestOptions, AttestationClient, PlatformAttestOptions, Provider};
-        let tpm = azure_tpm::Tpm::from_raw_reference(Box::new(FailingUserDataTpm));
-        let error = super::get_cvm_report_raw(&tpm, Some(b"challenge")).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(error.to_string().contains("failed to stage user_data"));
-        assert!(error.to_string().contains("injected TPM failure"));
-        let client = AttestationClient::from_tpm(tpm);
-        for data in [
-            vec![],
-            b"challenge".to_vec(),
-            vec![0xAA; 64],
-            vec![0xBB; 65],
-        ] {
-            let guest_options = AttestOptions {
-                user_data: Some(data.clone()),
-                ..Default::default()
-            };
-            let platform_options = PlatformAttestOptions {
-                user_data: Some(data.clone()),
-            };
-            for result in [
-                client.attest_guest(Provider::Loopback, Some(&guest_options)),
-                client.attest_platform(Provider::Loopback, Some(&platform_options)),
-                client.attest_guest_with_user_data(Provider::Loopback, None, &data),
-                client.attest_platform_with_user_data(Provider::Loopback, &data),
-            ] {
-                let error = result.expect_err("requested data must not be ignored");
-                let expected = if data.len() > 64 {
-                    "exceeds 64 bytes"
-                } else {
-                    "failed to stage user_data"
-                };
-                assert!(error.to_string().contains(expected), "{error}");
-            }
-        }
-    }
-
-    #[cfg(vtpm_tests)]
-    use super::ensure_user_data_index_and_write;
-    use super::pad_user_data;
     #[cfg(vtpm_tests)]
     use crate::tpm::attestation::ensure_persistent_ak;
     #[cfg(vtpm_tests)]
     use crate::tpm::attestation::get_ak_pub;
     #[cfg(vtpm_tests)]
     use crate::tpm::attestation::get_pcr_quote;
-    #[cfg(vtpm_tests)]
-    use crate::tpm::commands::TpmCommandExt;
-    #[cfg(vtpm_tests)]
-    use azure_tpm_testkit::reference_tpm;
-
-    #[cfg(vtpm_tests)]
-    #[test]
-    fn vtpm_user_data_index_write_and_read() {
-        let _guard = super::USER_DATA_TEST_LOCK
-            .lock()
-            .expect("user-data test lock");
-        let tpm = reference_tpm().expect("failed to open reference TPM");
-        let raw = b"hello";
-        let padded = pad_user_data(raw);
-        if let Err(e) = ensure_user_data_index_and_write(&tpm, &padded) {
-            tracing::debug!(target: "guest_attest", error = %e, "Skipping user data write test (shared TPM contention)");
-            return;
-        }
-        match tpm.read_nv_index(super::NV_INDEX_USER_DATA) {
-            Ok(nv) => {
-                assert_eq!(nv.len(), 64, "NV user data index size mismatch");
-                assert_eq!(&nv[..raw.len()], raw, "NV user data prefix mismatch");
-                assert!(
-                    nv[raw.len()..].iter().all(|&b| b == 0),
-                    "NV user data tail not zero padded",
-                );
-            }
-            Err(e) => {
-                tracing::debug!(target: "guest_attest", error = %e, "NV read after write failed; checking public area");
-                let pub_info = tpm
-                    .nv_read_public(super::NV_INDEX_USER_DATA)
-                    .expect("NV index should exist after define+write");
-                assert_eq!(
-                    pub_info.data_size, 64,
-                    "NV user data size mismatch in public area"
-                );
-            }
-        }
-    }
-
-    #[cfg(vtpm_tests)]
-    #[test]
-    fn vtpm_requested_user_data_is_staged_before_report_read() {
-        let _guard = super::USER_DATA_TEST_LOCK
-            .lock()
-            .expect("user-data test lock");
-        let tpm = reference_tpm().expect("reference TPM");
-        for data in [vec![0xAA; 64], b"challenge".to_vec(), vec![]] {
-            super::get_cvm_report_raw(&tpm, Some(&data))
-                .expect_err("reference TPM has no CVM report");
-            assert_eq!(
-                tpm.read_nv_index(super::NV_INDEX_USER_DATA)
-                    .expect("read staged data"),
-                pad_user_data(&data),
-            );
-        }
-        super::get_cvm_report_raw(&tpm, Some(&[0xFF; 65])).expect_err("reject oversized data");
-        assert_eq!(
-            tpm.read_nv_index(super::NV_INDEX_USER_DATA)
-                .expect("read unchanged data"),
-            vec![0; 64],
-        );
-    }
-
-    #[test]
-    fn pad_user_data_empty() {
-        let out = pad_user_data(&[]);
-        assert_eq!(out, [0u8; 64]);
-    }
-
-    #[test]
-    fn pad_user_data_partial() {
-        let input = b"abc";
-        let out = pad_user_data(input);
-        assert_eq!(&out[..3], input);
-        assert!(out[3..].iter().all(|&b| b == 0));
-    }
-
-    #[test]
-    fn pad_user_data_exact_64() {
-        let input = [0xAB; 64];
-        let out = pad_user_data(&input);
-        assert_eq!(out, input);
-    }
-
-    #[test]
-    fn pad_user_data_over_64_truncates() {
-        let input = [0xFF; 100];
-        let out = pad_user_data(&input);
-        assert_eq!(&out[..], &input[..64]);
-    }
-
-    #[test]
-    fn pad_user_data_single_byte() {
-        let out = pad_user_data(&[0x42]);
-        assert_eq!(out[0], 0x42);
-        assert!(out[1..].iter().all(|&b| b == 0));
-    }
 
     #[test]
     fn vtpm_quote_signature_verifies() {

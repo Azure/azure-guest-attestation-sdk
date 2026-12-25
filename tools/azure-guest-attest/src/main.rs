@@ -20,6 +20,7 @@ use azure_guest_attestation_sdk::tee_report::td_quote::{
     ParsedTdQuote, TdQuoteBody, TdQuoteCertification, TdQuoteEcdsaNestedCertification,
     TdQuotePckCertChain, TdQuoteSignatureMode, parse_td_quote_with_options, pretty_td_quote,
 };
+use azure_guest_attestation_sdk::tpm::UserData;
 use azure_guest_attestation_sdk::tpm::attestation::{get_ak_cert, get_ak_pub};
 use azure_guest_attestation_sdk::tpm::attestation::{
     get_ak_cert_trimmed, get_cvm_report_raw, get_tee_report_and_type, get_user_data_nv,
@@ -439,15 +440,15 @@ fn main() -> anyhow::Result<()> {
                 use azure_guest_attestation_sdk::report::{
                     CvmReportType, SNP_VM_REPORT_SIZE, TDX_VM_REPORT_SIZE, VBS_VM_REPORT_SIZE,
                 };
-                let rtype = rep.runtime_claims_header.report_type;
-                let expected = match rtype {
+                let report_type = rep.runtime_claims_header.report_type;
+                let expected = match report_type {
                     CvmReportType::SnpVmReport => SNP_VM_REPORT_SIZE,
                     CvmReportType::TdxVmReport => TDX_VM_REPORT_SIZE,
                     CvmReportType::VbsVmReport => VBS_VM_REPORT_SIZE,
                     CvmReportType::TvmReport | CvmReportType::Invalid => 0,
                 };
                 if expected > 0 && expected <= rep.tee_report.len() {
-                    match rtype {
+                    match report_type {
                         CvmReportType::SnpVmReport => {
                             if let Ok(r) =
                                 azure_guest_attestation_sdk::parse::snp_report(&rep.tee_report)
@@ -481,7 +482,7 @@ fn main() -> anyhow::Result<()> {
                     writeln!(
                         writer,
                         "(No TEE report body to decode for type {:?})",
-                        rtype
+                        report_type
                     )?;
                 }
             }
@@ -526,23 +527,7 @@ fn main() -> anyhow::Result<()> {
             // Always attempt to read and display NV user data index contents after report generation.
             match get_user_data_nv(&tpm) {
                 Ok(Some(data)) => {
-                    writeln!(writer, "User Data NV Index: defined")?;
-                    if data.is_empty() {
-                        writeln!(writer, "  (empty / all zero bytes)")?;
-                    } else {
-                        // Hex representation
-                        writeln!(
-                            writer,
-                            "  Hex ({} bytes): {}",
-                            data.len(),
-                            hex::encode(&data)
-                        )?;
-                        // UTF-8 (lossy) preview
-                        let utf8_preview = String::from_utf8_lossy(&data);
-                        // Escape newlines for a concise single-line preview
-                        let escaped = utf8_preview.replace('\n', "\\n").replace('\r', "\\r");
-                        writeln!(writer, "  UTF-8 (lossy): {escaped}")?;
-                    }
+                    write_user_data_nv(&mut writer, &data)?;
                 }
                 Ok(None) => {
                     writeln!(writer, "User Data NV Index: (not defined)")?;
@@ -697,7 +682,7 @@ fn main() -> anyhow::Result<()> {
         }
         Commands::TeeReport(args) => {
             use azure_guest_attestation_sdk::report::CvmReportType;
-            let (tee_bytes, rtype) = if let Some(path) = &args.report {
+            let (tee_bytes, report_type) = if let Some(path) = &args.report {
                 let report_type = match args.report_type.context("--type is required with PATH")? {
                     SavedReportKind::Snp => CvmReportType::SnpVmReport,
                     SavedReportKind::Tdx => CvmReportType::TdxVmReport,
@@ -710,7 +695,7 @@ fn main() -> anyhow::Result<()> {
                 let tpm = Tpm::open().context("Failed to open TPM")?;
                 get_tee_report_and_type(&tpm, Some(&ud_vec))?
             };
-            write_tee_report(&args, &tee_bytes, rtype, &mut writer)?;
+            write_tee_report(&args, &tee_bytes, report_type, &mut writer)?;
         }
         Commands::TdQuote {
             quote,
@@ -796,8 +781,8 @@ fn main() -> anyhow::Result<()> {
                     &raw_report,
                 )?;
             use azure_guest_attestation_sdk::report::CvmReportType;
-            let rtype = parsed.runtime_claims_header.report_type;
-            match rtype {
+            let report_type = parsed.runtime_claims_header.report_type;
+            match report_type {
                 CvmReportType::SnpVmReport => {
                     let client = azure_guest_attestation_sdk::guest_attest::ImdsClient::new();
                     match client.get_vcek_chain() {
@@ -835,7 +820,7 @@ fn main() -> anyhow::Result<()> {
                 _ => writeln!(
                     writer,
                     "Unsupported report type {:?} for isolation evidence",
-                    rtype
+                    report_type
                 )?,
             }
         }
@@ -1888,6 +1873,29 @@ fn normalize_pcrs_with_default(pcrs: &[u32]) -> anyhow::Result<Vec<u32>> {
     }
 }
 
+fn write_user_data_nv(writer: &mut dyn Write, user_data: &UserData<'_>) -> io::Result<()> {
+    let data = user_data.as_bytes();
+    writeln!(writer, "User Data NV Index: defined")?;
+    if data.iter().all(|&byte| byte == 0) {
+        writeln!(writer, "  (empty / all zero bytes)")?;
+    } else {
+        writeln!(
+            writer,
+            "  Hex ({} bytes): {}",
+            data.len(),
+            hex::encode(data)
+        )?;
+        let utf8_preview = String::from_utf8_lossy(data);
+        // Keep line breaks and NUL padding visible in the preview.
+        let escaped = utf8_preview
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\0', "\\0");
+        writeln!(writer, "  UTF-8 (lossy): {escaped}")?;
+    }
+    Ok(())
+}
+
 fn write_spec_overview(writer: &mut dyn Write, spec: &SpecIdEvent) -> io::Result<()> {
     writeln!(
         writer,
@@ -2091,6 +2099,30 @@ mod tests {
     use core::mem::size_of;
     use serde_json::json;
     use std::path::PathBuf;
+
+    #[test]
+    fn user_data_nv_output_preserves_zero_padding() {
+        let padded = UserData::try_from(b"A".as_slice()).unwrap().to_nv_bytes();
+        let data = UserData::try_from(padded.as_slice()).unwrap();
+        let mut output = Vec::new();
+        write_user_data_nv(&mut output, &data).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                "User Data NV Index: defined\n  Hex (64 bytes): 41{}\n  UTF-8 (lossy): A{}\n",
+                "00".repeat(63),
+                "\\0".repeat(63),
+            )
+        );
+
+        let data = UserData::try_from(vec![0; 64]).unwrap();
+        let mut output = Vec::new();
+        write_user_data_nv(&mut output, &data).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "User Data NV Index: defined\n  (empty / all zero bytes)\n"
+        );
+    }
 
     #[test]
     fn guest_user_data_verification_requires_explicit_input() {

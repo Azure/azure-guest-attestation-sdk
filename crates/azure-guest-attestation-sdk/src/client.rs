@@ -298,25 +298,17 @@ impl AttestationClient {
         &self,
         options: Option<&CvmEvidenceOptions>,
     ) -> crate::error::Result<CvmEvidence> {
-        let opts = options.cloned().unwrap_or_default();
-
-        // Validate user data length
-        if let Some(ref ud) = opts.user_data {
-            if ud.len() > 64 {
-                return Err(SdkError::Parse(format!(
-                    "user_data length {} exceeds 64 bytes",
-                    ud.len()
-                )));
-            }
-        }
-
-        let ud_slice = opts.user_data.as_deref();
-        let raw = attestation::get_cvm_report_raw(&self.tpm, ud_slice)?;
+        let user_data = options
+            .and_then(|opts| opts.user_data.as_deref())
+            .map(attestation::UserData::try_from)
+            .transpose()
+            .map_err(|error| SdkError::Parse(error.to_string()))?;
+        let raw = attestation::get_cvm_report_raw_checked(&self.tpm, user_data)?;
         let (parsed, claims) = CvmAttestationReport::parse_with_runtime_claims(&raw)?;
-        let rtype = parsed.runtime_claims_header.report_type;
+        let report_type = parsed.runtime_claims_header.report_type;
 
         // Trim TEE report to expected size
-        let expected_size = match rtype {
+        let expected_size = match report_type {
             CvmReportType::VbsVmReport => report::VBS_VM_REPORT_SIZE,
             CvmReportType::SnpVmReport => report::SNP_VM_REPORT_SIZE,
             CvmReportType::TdxVmReport => report::TDX_VM_REPORT_SIZE,
@@ -331,7 +323,9 @@ impl AttestationClient {
         let runtime_data = parsed.get_runtime_claims_raw_bytes(&raw)?;
 
         // Optionally fetch platform quote (TDX only for now)
-        let platform_quote = if opts.fetch_platform_quote && rtype == CvmReportType::TdxVmReport {
+        let platform_quote = if options.is_some_and(|opts| opts.fetch_platform_quote)
+            && report_type == CvmReportType::TdxVmReport
+        {
             let imds = guest_attest::ImdsClient::new();
             imds.get_td_quote(&tee_report)?
         } else {
@@ -339,7 +333,7 @@ impl AttestationClient {
         };
 
         Ok(CvmEvidence {
-            report_type: rtype,
+            report_type,
             tee_report,
             runtime_claims: claims,
             runtime_data,
@@ -643,9 +637,9 @@ impl AttestationClient {
 
         match provider {
             Provider::Maa { ref endpoint } => {
-                let (payload, rtype) =
+                let (payload, report_type) =
                     guest_attest::build_tee_only_payload_from_evidence(&cvm_evidence, None)?;
-                let token = guest_attest::submit_tee_only(&payload, endpoint, rtype)?;
+                let token = guest_attest::submit_tee_only(&payload, endpoint, report_type)?;
                 Ok(AttestResult {
                     token: Some(token),
                     request_json: payload,
@@ -654,7 +648,7 @@ impl AttestationClient {
                 })
             }
             Provider::Loopback => {
-                let (payload, _rtype) =
+                let (payload, _report_type) =
                     guest_attest::build_tee_only_payload_from_evidence(&cvm_evidence, None)?;
                 Ok(AttestResult {
                     token: None,
@@ -801,8 +795,8 @@ fn build_isolation_info(
                 }),
             })
         }
-        rtype => Err(SdkError::Parse(format!(
-            "Unsupported report type for attestation: {rtype:?}"
+        report_type => Err(SdkError::Parse(format!(
+            "Unsupported report type for attestation: {report_type:?}"
         ))),
     }
 }

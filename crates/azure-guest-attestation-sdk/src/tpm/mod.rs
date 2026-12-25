@@ -5,7 +5,7 @@
 //!
 //! This module re-exports the [`azure_tpm`] crate and extends it with
 //! CVM-specific attestation functions that depend on the SDK's report
-//! parsing types.
+//! parsing types. [`UserData`] owns user-data validation and NV encoding.
 //!
 //! # Example
 //!
@@ -40,6 +40,7 @@ pub use azure_tpm::types;
 pub mod attestation;
 
 // Re-export commonly-used items at the `tpm` level.
+pub use attestation::UserData;
 pub use azure_tpm::commands::TpmCommandExt;
 pub use azure_tpm::device::{RawTpm, Tpm};
 pub use azure_tpm::error::{TpmError, TpmResult};
