@@ -250,7 +250,7 @@ dependencies = [
  "rustls-symcrypt",
  "serde",
  "serde_json",
- "symcrypt",
+ "symcrypt 0.5.1",
  "tokio",
  "tokio-rustls",
  "tower",
@@ -281,7 +281,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "symcrypt",
+ "symcrypt 0.5.1",
  "tracing",
  "tracing-subscriber",
  "webpki-roots",
@@ -314,7 +314,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.11.3",
- "symcrypt",
+ "symcrypt 0.5.1",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -1753,9 +1753,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "once_cell",
  "ring",
@@ -1777,17 +1777,18 @@ dependencies = [
 
 [[package]]
 name = "rustls-symcrypt"
-version = "0.2.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51a60ef37ac1952a7805f074aa129b63a29332f2292cb9e33af396eb22dc44bf"
+checksum = "a5954d5c938c12f5fa0c886b19f2d7f5d4957a2c32767705b7f4a9a9500688ca"
 dependencies = [
+ "const-oid 0.9.6",
  "der 0.8.3",
  "pkcs1",
  "pkcs8",
  "rustls",
  "rustls-pki-types",
  "sec1",
- "symcrypt",
+ "symcrypt 0.6.0",
 ]
 
 [[package]]
@@ -2034,7 +2035,17 @@ checksum = "45f6e93e13900bae533f1f347c82d2fcf9d7ad7fffd7e58bc9fbd1b68575ca1c"
 dependencies = [
  "lazy_static",
  "libc",
- "symcrypt-sys",
+ "symcrypt-sys 0.4.0",
+]
+
+[[package]]
+name = "symcrypt"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "891b48402f8ae92e2fd89e0a0d8880a5e41951cda4ba78489d82073a2c5fa75b"
+dependencies = [
+ "libc",
+ "symcrypt-sys 0.5.0",
 ]
 
 [[package]]
@@ -2042,6 +2053,15 @@ name = "symcrypt-sys"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0878df9feb068709a68ccdb5cc3201649201e79e823566863f6ca4db4b9201aa"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "symcrypt-sys"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84adb483ee23d31f4ac57de80b75f23bac2e9828b119974a6938a467d1ade6dd"
 dependencies = [
  "libc",
 ]
