@@ -305,7 +305,7 @@ name = "azure-tpm"
 version = "0.2.0"
 dependencies = [
  "bitfield-struct",
- "getrandom 0.2.17",
+ "getrandom 0.4.3",
  "hex",
  "ms-tpm-20-ref",
  "openssl",
