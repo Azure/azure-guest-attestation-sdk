@@ -94,6 +94,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check portable workspace defaults
+        shell: pwsh
+        run: |
+          $graph = cargo tree --workspace --depth 0 --prefix none --color never --format '{p} features={f}'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect workspace features' }
+          $unexpected = $graph -match ' features=.*\b(native|symcrypt|verify)\b'
+          if ($unexpected) { throw "Unexpected backend or offline verification in portable build: $unexpected" }
       - run: cargo build --workspace
       - run: cargo test --workspace
 
@@ -117,10 +124,11 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy -p azure-guest-attestation-sdk --no-default-features --features native,verify --all-targets -- -D warnings
-      - run: cargo clippy -p azure-guest-local-verify --all-targets -- -D warnings
-      - run: cargo test -p azure-guest-attestation-sdk --no-default-features --features native,verify
-      - run: cargo build -p azure-guest-local-verify
+      - run: cargo clippy --workspace --no-default-features --features native --all-targets -- -D warnings
+      - run: cargo test --workspace --no-default-features --features native
+      - run: cargo run -p azure-guest-local-verify --features native -- tdx crates/azure-guest-attestation-sdk/src/verify/testdata/tdx_v5_servicetd_quote.bin --json
+      - name: Exercise native with the libraries' RustCrypto defaults enabled
+        run: cargo test -p azure-guest-attestation-sdk -p azure-tpm --features native --lib crypto::tests
 
   # --------------------------------------------------------------------------
   # Explicit SymCrypt provider, without platform-crypto or RustCrypto fallback.
@@ -415,6 +423,7 @@ jobs:
           toolchain: msrv
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo +${{ steps.msrv.outputs.name }} check --workspace
+      - run: cargo +${{ steps.msrv.outputs.name }} check -p azure-guest-local-verify --features native
 
   # --------------------------------------------------------------------------
   # Documentation build (skipped on doc-only changes — runs cargo doc)
@@ -431,6 +440,7 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --workspace --no-deps
+      - run: cargo doc -p azure-guest-local-verify -p azure-guest-attestation-sdk --no-default-features --features native --no-deps
 
   # --------------------------------------------------------------------------
   # Code coverage (skipped on doc-only changes)
@@ -455,7 +465,7 @@ jobs:
         env:
           RUSTFLAGS: --cfg vtpm_tests
         run: |
-          cargo llvm-cov --workspace \
+          cargo llvm-cov --workspace --no-default-features --features native \
             --ignore-filename-regex '(src/lib\.rs|azure-guest-attest/src/main\.rs)$' \
             --fail-under-lines 60
 

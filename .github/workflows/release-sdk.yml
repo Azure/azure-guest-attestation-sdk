@@ -112,6 +112,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo clippy --workspace --no-default-features --features native --all-targets -- -D warnings
+      - run: cargo test --workspace --no-default-features --features native
       - name: Reference-TPM tests
         run: cargo nextest run -p azure-guest-attestation-sdk
         env:
@@ -135,12 +137,16 @@ jobs:
           tool: cargo-llvm-cov@0.9.4, cargo-audit@0.23.0, cargo-deny@0.22.3
           fallback: none
       - run: cargo +${{ steps.msrv.outputs.name }} check --workspace
+      - run: cargo +${{ steps.msrv.outputs.name }} check -p azure-guest-local-verify --features native
       - run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -Dwarnings
+      - run: cargo doc -p azure-guest-local-verify -p azure-guest-attestation-sdk --no-default-features --features native --no-deps
         env:
           RUSTDOCFLAGS: -Dwarnings
       - name: Coverage
         run: |
-          cargo llvm-cov --workspace \
+          cargo llvm-cov --workspace --no-default-features --features native \
             --ignore-filename-regex '(src/lib\.rs|azure-guest-attest/src/main\.rs)$' \
             --fail-under-lines 60
         env:

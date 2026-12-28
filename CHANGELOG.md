@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`azure-guest-local-verify` CLI** — a new tool that verifies attestation
   evidence offline: `tdx <quote>` and `snp <report> --vcek <chain.pem>`, with
   text or `--json` output and exit code 2 on failure. Linux and Windows.
+  Default workspace builds skip this CLI. Build it explicitly with
+  `cargo build -p azure-guest-local-verify --features native` or select `symcrypt`.
 - **Runtime claims track the current OpenHCL `AttestationVmConfig` contract.**
   `report::AttestationVmConfig` gained the fields emitted by current hosts but
   previously dropped on the floor by this SDK:
