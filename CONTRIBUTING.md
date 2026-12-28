@@ -35,9 +35,22 @@ Thank you for your interest in contributing to the Azure Guest Attestation SDK!
 
 3. Build and test:
    ```bash
-   cargo build
-   cargo nt          # runs nextest with vTPM (see below)
+   cargo build --workspace
+   cargo test --workspace
    ```
+
+The default workspace uses RustCrypto and skips the [offline verifier](tools/azure-guest-local-verify/README.md)
+and its tests. To include verification on Linux (OpenSSL) or Windows (CNG/crypt32),
+select `native` across the workspace:
+
+```bash
+cargo clippy --workspace --no-default-features --features native --all-targets -- -D warnings
+cargo test --workspace --no-default-features --features native
+```
+
+Disabling defaults here keeps Cargo from enabling both RustCrypto and native
+dependencies. Library users can still combine those features; `native` takes
+precedence. [SymCrypt](doc/symcrypt.md) requires a separate build.
 
 ### Running Tests
 

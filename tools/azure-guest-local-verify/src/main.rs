@@ -5,8 +5,8 @@
 //! evidence (Intel TDX quotes, AMD SEV-SNP reports) against pinned hardware
 //! roots, without a round-trip to MAA.
 //!
-//! Verification uses the platform crypto backend: OpenSSL on Linux, CNG +
-//! crypt32 on Windows.
+//! Select `native` (OpenSSL on Linux, CNG + crypt32 on Windows) or `symcrypt`
+//! when building the CLI. Default workspace builds skip this tool.
 
 fn main() -> anyhow::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "windows"))]

@@ -1,7 +1,21 @@
 # Azure Guest Local Verify
 
 Offline verification of Intel TDX quotes and AMD SEV-SNP reports against
-pinned hardware roots. Supported on Linux (OpenSSL) and Windows (CNG/crypt32).
+pinned hardware roots. Supported on Linux and Windows.
+
+## Build
+
+Default workspace builds skip this CLI and its integration tests. Select one
+backend explicitly. For platform crypto (OpenSSL on Linux, CNG/crypt32 on Windows):
+
+```sh
+cargo build -p azure-guest-local-verify --features native
+cargo run -p azure-guest-local-verify --features native -- tdx QUOTE --json
+```
+
+For SymCrypt, follow the [native library setup](../../doc/symcrypt.md) and
+replace `--features native` with `--features symcrypt`. Both choices enable
+`verify`; that feature alone does not select a backend.
 
 ## TDX
 
@@ -30,5 +44,5 @@ certificate/parser error contents and paths are not printed.
 ## Validation
 
 Run `cargo fmt -p azure-guest-local-verify -- --check`,
-`cargo test -p azure-guest-local-verify`, and
-`cargo clippy -p azure-guest-local-verify --all-targets -- -D warnings`.
+`cargo test -p azure-guest-local-verify --features native`, and
+`cargo clippy -p azure-guest-local-verify --features native --all-targets -- -D warnings`.

@@ -9,21 +9,30 @@ repository.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 
-[dependencies]
-anyhow.workspace = true
+# Cargo skips both targets until a backend enables the shared gate. The SDK
+# dependency must also be optional so a skipped CLI cannot change SDK features.
+[[bin]]
+name = "azure-guest-local-verify"
+required-features = ["verify"]
 
-# Local verification requires the backend-neutral SDK `verify` feature. Gate the
-# dependency to those platforms so `cargo build --workspace` stays green
-# elsewhere; the binary reports "unsupported platform" there.
+[[test]]
+name = "snp_cli"
+required-features = ["verify"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+
+# On other platforms the binary only reports "unsupported platform".
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-azure-guest-attestation-sdk = { path = "../../crates/azure-guest-attestation-sdk", version = "0.2.0", default-features = false, features = ["verify"] }
-clap.workspace = true
-serde_json.workspace = true
+azure-guest-attestation-sdk = { path = "../../crates/azure-guest-attestation-sdk", version = "0.2.0", default-features = false, features = ["verify"], optional = true }
+clap = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [features]
-default = ["native"]
-native = ["azure-guest-attestation-sdk/native"]
-symcrypt = ["azure-guest-attestation-sdk/symcrypt"]
+default = []
+verify = ["dep:azure-guest-attestation-sdk", "dep:anyhow", "dep:clap", "dep:serde_json"]
+native = ["verify", "azure-guest-attestation-sdk/native"]
+symcrypt = ["verify", "azure-guest-attestation-sdk/symcrypt"]
 
 [lints]
 workspace = true

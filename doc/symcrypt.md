@@ -34,7 +34,11 @@ cargo test -p azure-guest-attestation-sdk --no-default-features --features symcr
 In a dependency declaration, set `default-features = false` and select
 `features = ["native", "verify"]` or `["symcrypt", "verify"]`. Enabling `verify`
 with only `rustcrypto` is a compile error, not an implicit switch to native.
-The local-verification tool still defaults to `native`.
+
+The [local verifier](../tools/azure-guest-local-verify/README.md) has no default
+backend. Build it with `cargo build -p azure-guest-local-verify --features native`
+or `cargo build -p azure-guest-local-verify --features symcrypt`. Each backend
+enables SDK verification without changing the defaults of the published libraries.
 
 ## Native prerequisite
 
