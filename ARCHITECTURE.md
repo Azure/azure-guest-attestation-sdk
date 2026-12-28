@@ -139,9 +139,25 @@ Keep command and response structures in `types` alongside the shared marshaling
 traits. Existing paths such as `types::PcrAlgorithm` remain available through
 re-exports.
 
-`pcr::Index` checks the supported range (0–23). `pcr::Selection::try_from_pcrs`
-rejects invalid indices. The existing `SelectionList::from_pcrs` and
-`from_pcrs_with_alg` constructors still ignore them for compatibility.
+`pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
+set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`
+to reject invalid input. `Selection::new(algorithm, bitmap)` associates that
+set with a hash bank without further validation. The existing
+`SelectionList::from_pcrs` and `from_pcrs_with_alg` constructors still ignore
+invalid indices for compatibility.
+
+This separation follows the
+[TPM 2.0 Library, Part 2: Structures, version 185](https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf):
+`TPMS_PCR_SELECT` describes a sized index bitmap, `TPMS_PCR_SELECTION` adds a
+hash bank, and `TPML_PCR_SELECTION` groups bank selections. `Bitmap` is a domain
+set, not a wire structure; its fixed three bytes reflect this crate's 24-PCR
+limit, not a universal TPM limit. `Selection` retains `size_of_select` to
+preserve the existing wire representation.
+
+In a future breaking release, replace the raw command inputs, lenient
+constructors, raw-byte bitmap helper, and public selection fields with the typed
+model. Preserve read-result ordering and duplicates independently of set
+membership; do not silently change invalid-input policy during that migration.
 
 ### AttestationClient owns the TPM
 

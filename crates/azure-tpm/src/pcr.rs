@@ -2,6 +2,15 @@
 // Licensed under the MIT License.
 
 //! Platform Configuration Register (PCR) banks and selections.
+//!
+//! The [TPM 2.0 Library, Part 2: Structures, version 185][structures] defines
+//! `TPMS_PCR_SELECT` (a sized bitmap), `TPMS_PCR_SELECTION` (a hash bank plus
+//! a sized bitmap), and `TPML_PCR_SELECTION` (a list of bank selections).
+//! [`Bitmap`] models the index set independently of [`Algorithm`]; it is not
+//! a wire structure. Unlike the specification's sized bitmaps, it is fixed
+//! to the 24 PCR indices supported by this crate.
+//!
+//! [structures]: https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_2_Structures_Version_185_pub_c0a962a931.pdf
 
 use crate::types::{ALG_SHA1, ALG_SHA256, ALG_SHA384, TpmMarshal, TpmUnmarshal};
 use std::fmt;
@@ -48,6 +57,76 @@ impl fmt::Display for InvalidIndex {
 }
 
 impl std::error::Error for InvalidIndex {}
+
+/// A set of PCR indices, independent of the hash bank.
+///
+/// Each bit selects one index: PCR 0 is the low bit of the first byte.
+/// Only indices 0 through 23 are supported.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Bitmap([u8; 3]);
+
+impl Bitmap {
+    /// Add an index, returning whether it was newly selected.
+    pub fn insert(&mut self, index: Index) -> bool {
+        let initially_present = self.contains(index);
+        let (byte, mask) = index.position();
+        self.0[byte] |= mask;
+        !initially_present
+    }
+
+    /// Remove an index, returning whether it was selected.
+    pub fn remove(&mut self, index: Index) -> bool {
+        let initially_present = self.contains(index);
+        let (byte, mask) = index.position();
+        self.0[byte] &= !mask;
+        initially_present
+    }
+
+    /// Whether an index is selected.
+    pub fn contains(&self, index: Index) -> bool {
+        let (byte, mask) = index.position();
+        self.0[byte] & mask != 0
+    }
+
+    /// Whether no indices are selected.
+    pub fn is_empty(&self) -> bool {
+        self.0 == [0; 3]
+    }
+
+    /// Selected indices in ascending order, without duplicates.
+    pub fn iter(&self) -> impl Iterator<Item = Index> + '_ {
+        (0..=Index::MAX)
+            .map(Index)
+            .filter(|&index| self.contains(index))
+    }
+
+    /// Return the three bitmap bytes, without a wire-size prefix.
+    pub fn into_bytes(self) -> [u8; 3] {
+        self.0
+    }
+}
+
+impl FromIterator<Index> for Bitmap {
+    fn from_iter<T: IntoIterator<Item = Index>>(indices: T) -> Self {
+        let mut bitmap = Self::default();
+        for index in indices {
+            bitmap.insert(index);
+        }
+        bitmap
+    }
+}
+
+impl TryFrom<&[u32]> for Bitmap {
+    type Error = InvalidIndex;
+
+    fn try_from(indices: &[u32]) -> Result<Self, Self::Error> {
+        let mut bitmap = Self::default();
+        for &raw in indices {
+            bitmap.insert(Index::try_from(raw)?);
+        }
+        Ok(bitmap)
+    }
+}
 
 /// Hash algorithm identifying a PCR bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,6 +197,10 @@ impl FromStr for Algorithm {
 pub struct SelectionList(pub Vec<Selection>);
 
 impl SelectionList {
+    // TODO(next breaking release): replace these lenient &[u32] constructors
+    // with checked Index/Bitmap inputs, and replace Selection's public wire
+    // fields with typed bank/bitmap access. Preserve both compatibility surfaces
+    // until then, including empty-input and invalid-index behavior.
     /// Select PCRs in one bank, ignoring indices outside 0–23.
     /// Empty input selects no banks; nonempty input always selects one bank.
     pub fn from_pcrs_with_alg(pcrs: &[u32], hash_alg: u16) -> Self {
@@ -125,13 +208,15 @@ impl SelectionList {
             return Self(Vec::new());
         }
 
-        let mut selection = Selection::empty(hash_alg);
-        for &p in pcrs {
-            if let Ok(index) = Index::try_from(p) {
-                selection.insert(index);
-            }
-        }
-        Self(vec![selection])
+        let bitmap: Bitmap = pcrs
+            .iter()
+            .filter_map(|&p| Index::try_from(p).ok())
+            .collect();
+        Self(vec![Selection {
+            hash_alg,
+            size_of_select: 3,
+            select: bitmap.into_bytes(),
+        }])
     }
 
     /// Select SHA-256 PCRs using the same rules as [`Self::from_pcrs_with_alg`].
@@ -152,41 +237,22 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn empty(hash_alg: u16) -> Self {
+    /// Associate a set of PCR indices with a hash bank.
+    ///
+    /// The resulting wire selection uses three bitmap bytes.
+    pub fn new(algorithm: Algorithm, bitmap: Bitmap) -> Self {
         Self {
-            hash_alg,
+            hash_alg: algorithm.to_alg_id(),
             size_of_select: 3,
-            select: [0; 3],
+            select: bitmap.into_bytes(),
         }
-    }
-
-    /// Build one bank selection, rejecting the first unsupported PCR number.
-    /// An empty slice produces a bank with no bits set.
-    pub fn try_from_pcrs(algorithm: Algorithm, pcrs: &[u32]) -> Result<Self, InvalidIndex> {
-        let mut selection = Self::empty(algorithm.to_alg_id());
-        for &raw in pcrs {
-            selection.insert(Index::try_from(raw)?);
-        }
-        Ok(selection)
-    }
-
-    fn insert(&mut self, index: Index) {
-        let (byte, mask) = index.position();
-        self.select[byte] |= mask;
-    }
-
-    pub(crate) fn remove(&mut self, index: Index) -> bool {
-        let (byte, mask) = index.position();
-        let present = self.select[byte] & mask != 0;
-        self.select[byte] &= !mask;
-        present
     }
 
     /// Selected indices in the order that TPM2_PCR_Read returns digests.
     pub fn indices(&self) -> impl Iterator<Item = Index> + '_ {
-        (0..=Index::MAX).map(Index).filter(|index| {
-            let (byte, mask) = index.position();
-            byte < usize::from(self.size_of_select) && self.select[byte] & mask != 0
+        (0..=Index::MAX).map(Index).filter(|&index| {
+            let (byte, _) = index.position();
+            byte < usize::from(self.size_of_select) && Bitmap(self.select).contains(index)
         })
     }
 }
@@ -264,9 +330,48 @@ mod tests {
     }
 
     #[test]
-    fn checked_selection_orders_and_deduplicates_within_declared_size() {
-        let mut bank = Selection::try_from_pcrs(Algorithm::Sha384, &[23, 8, 0, 7, 8]).unwrap();
-        assert_eq!(bank.hash_alg, ALG_SHA384);
+    fn bitmap_orders_and_deduplicates_indices() {
+        let bitmap = Bitmap::try_from(&[23, 8, 0, 7, 8][..]).unwrap();
+        assert_eq!(bitmap.into_bytes(), [0x81, 0x01, 0x80]);
+        assert_eq!(
+            bitmap.iter().map(Index::get).collect::<Vec<_>>(),
+            [0, 7, 8, 23]
+        );
+        let collected: Bitmap = bitmap.iter().collect();
+        assert_eq!(collected, bitmap);
+        for raw in [24, 256, u32::MAX] {
+            assert!(Bitmap::try_from(&[0, raw][..]).is_err());
+        }
+    }
+
+    #[test]
+    fn bitmap_tracks_membership_changes() {
+        let mut bitmap = Bitmap::try_from(&[][..]).unwrap();
+        let index = Index::try_from(23).unwrap();
+        assert!(bitmap.is_empty());
+        assert!(!bitmap.contains(index));
+        assert!(!bitmap.remove(index));
+        assert!(bitmap.insert(index));
+        assert!(!bitmap.insert(index));
+        assert!(bitmap.contains(index));
+        assert!(!bitmap.is_empty());
+        assert!(bitmap.remove(index));
+        assert!(bitmap.is_empty());
+    }
+
+    #[test]
+    fn selection_attaches_a_bank_and_respects_declared_size() {
+        let bitmap = Bitmap::try_from(&[23, 8, 0, 7, 8][..]).unwrap();
+        for (algorithm, hash_alg) in [
+            (Algorithm::Sha256, ALG_SHA256),
+            (Algorithm::Sha384, ALG_SHA384),
+        ] {
+            let bank = Selection::new(algorithm, bitmap);
+            assert_eq!(bank.hash_alg, hash_alg);
+            assert_eq!(bank.select, [0x81, 0x01, 0x80]);
+            assert_eq!(bank.size_of_select, 3);
+        }
+        let mut bank = Selection::new(Algorithm::Sha384, bitmap);
         assert_eq!(
             bank.indices().map(Index::get).collect::<Vec<_>>(),
             [0, 7, 8, 23]

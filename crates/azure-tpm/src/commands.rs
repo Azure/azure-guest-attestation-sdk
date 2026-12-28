@@ -421,11 +421,10 @@ impl<T: RawTpm> TpmCommandExt for T {
         let pcr_selection = if pcrs.is_empty() {
             pcr::SelectionList(Vec::new())
         } else {
-            let selection =
-                pcr::Selection::try_from_pcrs(pcr::Algorithm::Sha256, pcrs).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "PCR index out of range (0-23)")
-                })?;
-            pcr::SelectionList(vec![selection])
+            let bitmap = pcr::Bitmap::try_from(pcrs).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "PCR index out of range (0-23)")
+            })?;
+            pcr::SelectionList(vec![pcr::Selection::new(pcr::Algorithm::Sha256, bitmap)])
         };
         let parameters = QuoteCommandParameters {
             qualifying_data: Tpm2bBytes(Vec::new()),
@@ -510,13 +509,15 @@ impl<T: RawTpm> TpmCommandExt for T {
         pcrs: &[u32],
     ) -> io::Result<Vec<(u32, Vec<u8>)>> {
         use std::collections::HashMap;
-        let mut remaining = pcr::Selection::try_from_pcrs(alg, pcrs)
+        let mut remaining = pcr::Bitmap::try_from(pcrs)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
         let mut collected: HashMap<u32, Vec<u8>> = HashMap::new();
 
         // Loop issuing PCR_Read until all requested PCRs are returned or progress stalls.
-        while remaining.select != [0; 3] {
-            let cmd_body = PcrReadCommand::new(pcr::SelectionList(vec![remaining.clone()]));
+        while !remaining.is_empty() {
+            let cmd_body = PcrReadCommand::new(pcr::SelectionList(vec![pcr::Selection::new(
+                alg, remaining,
+            )]));
             let handles = cmd_body.handle_values();
             let cmd = build_command_no_sessions(TpmCommandCode::PcrRead, &handles, |b| {
                 cmd_body.parameters.marshal(b);
@@ -956,11 +957,14 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 }
 
-/// Helper to build a three-byte PCR bitmap for SHA256 bank given list of PCR indices.
+/// Build a bank-independent three-byte PCR bitmap from PCR indices.
 /// Returns an error if any PCR index is out of range (0-23).
+// TODO(next breaking release): retire this raw-byte adapter and the command
+// &[u32] inputs in favor of Index/Bitmap; retain caller order and duplicates
+// when migrating PCR read results.
 pub fn build_pcr_bitmap(pcrs: &[u32]) -> io::Result<[u8; 3]> {
-    pcr::Selection::try_from_pcrs(pcr::Algorithm::Sha256, pcrs)
-        .map(|selection| selection.select)
+    pcr::Bitmap::try_from(pcrs)
+        .map(pcr::Bitmap::into_bytes)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
 }
 
