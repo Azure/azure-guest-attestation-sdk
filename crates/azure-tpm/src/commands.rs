@@ -36,7 +36,7 @@ use crate::helpers::{
     build_command_no_sessions, build_command_pw_sessions, parse_tpm_rc_with_cmd,
     tpm_rc_from_io_error,
 };
-use crate::types::PcrAlgorithm;
+use crate::pcr;
 use crate::types::command_prelude::*;
 use std::io;
 
@@ -120,8 +120,11 @@ pub trait TpmCommandExt: RawTpm {
     /// Flush a transient object from the TPM.
     fn flush_context(&self, handle: u32) -> io::Result<()>;
     /// Read PCR values for a specific hash algorithm.
-    fn read_pcrs_for_alg(&self, alg: PcrAlgorithm, pcrs: &[u32])
-    -> io::Result<Vec<(u32, Vec<u8>)>>;
+    fn read_pcrs_for_alg(
+        &self,
+        alg: pcr::Algorithm,
+        pcrs: &[u32],
+    ) -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Read PCR values from the SHA-256 bank.
     fn read_pcrs_sha256(&self, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Compute a policy digest binding to the current values of the given PCRs.
@@ -329,7 +332,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             in_sensitive: empty_sensitive_create(),
             in_public: public_template.clone(),
             outside_info: Tpm2bBytes(Vec::new()),
-            creation_pcr: PcrSelectionList::from_pcrs(pcrs),
+            creation_pcr: pcr::SelectionList::from_pcrs(pcrs),
         };
         let cmd_body = CreatePrimaryCommand::new(hierarchy, parameters);
         let handle_values = cmd_body.handle_values();
@@ -415,16 +418,14 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 
     fn quote_with_key(&self, key_handle: u32, pcrs: &[u32]) -> io::Result<(Vec<u8>, Vec<u8>)> {
-        // Validate PCR indices
-        for &p in pcrs {
-            if p > 23 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "PCR index out of range (0-23)",
-                ));
-            }
-        }
-        let pcr_selection = PcrSelectionList::from_pcrs(pcrs);
+        let pcr_selection = if pcrs.is_empty() {
+            pcr::SelectionList(Vec::new())
+        } else {
+            let bitmap = pcr::Bitmap::try_from(pcrs).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "PCR index out of range (0-23)")
+            })?;
+            pcr::SelectionList(vec![pcr::Selection::new(pcr::Algorithm::Sha256, bitmap)])
+        };
         let parameters = QuoteCommandParameters {
             qualifying_data: Tpm2bBytes(Vec::new()),
             scheme: TpmtSigScheme::Rsassa(ALG_SHA256),
@@ -504,38 +505,19 @@ impl<T: RawTpm> TpmCommandExt for T {
 
     fn read_pcrs_for_alg(
         &self,
-        alg: PcrAlgorithm,
+        alg: pcr::Algorithm,
         pcrs: &[u32],
     ) -> io::Result<Vec<(u32, Vec<u8>)>> {
-        use std::collections::{BTreeSet, HashMap};
-        if pcrs.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Validate and build ordered unique list preserving input order for final output.
-        let mut seen = BTreeSet::new();
-        let mut ordered_unique = Vec::new();
-        for &p in pcrs {
-            if p > 23 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("PCR index {p} out of range (0-23)"),
-                ));
-            }
-            if seen.insert(p) {
-                // only push first time
-                ordered_unique.push(p);
-            }
-        }
-
-        // Track remaining set and collected digests
-        let mut remaining: BTreeSet<u32> = ordered_unique.iter().copied().collect();
+        use std::collections::HashMap;
+        let mut remaining = pcr::Bitmap::try_from(pcrs)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
         let mut collected: HashMap<u32, Vec<u8>> = HashMap::new();
 
         // Loop issuing PCR_Read until all requested PCRs are returned or progress stalls.
         while !remaining.is_empty() {
-            let remaining_vec: Vec<u32> = remaining.iter().copied().collect();
-            let selection = PcrSelectionList::from_pcrs_with_alg(&remaining_vec, alg.to_alg_id());
-            let cmd_body = PcrReadCommand::new(selection.clone());
+            let cmd_body = PcrReadCommand::new(pcr::SelectionList(vec![pcr::Selection::new(
+                alg, remaining,
+            )]));
             let handles = cmd_body.handle_values();
             let cmd = build_command_no_sessions(TpmCommandCode::PcrRead, &handles, |b| {
                 cmd_body.parameters.marshal(b);
@@ -550,18 +532,12 @@ impl<T: RawTpm> TpmCommandExt for T {
             }
             let parsed = PcrReadResponse::from_bytes(&resp)?;
 
-            // Map selection bitmaps to indices in ascending order of bits.
-            let mut returned_indices = Vec::new();
-            for sel in parsed.parameters.selections {
-                for byte in 0..sel.size_of_select {
-                    let b = sel.select[byte as usize];
-                    for bit in 0..8 {
-                        if (b & (1u8 << bit)) != 0 {
-                            returned_indices.push((byte * 8 + bit) as u32);
-                        }
-                    }
-                }
-            }
+            let returned_indices: Vec<_> = parsed
+                .parameters
+                .selections
+                .iter()
+                .flat_map(pcr::Selection::indices)
+                .collect();
             if returned_indices.len() != parsed.parameters.digests.len() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -572,7 +548,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             // Track whether we made progress this iteration.
             let mut progress = false;
             for (idx, digest) in returned_indices.into_iter().zip(parsed.parameters.digests) {
-                if remaining.remove(&idx) {
+                if remaining.remove(idx) {
+                    let idx = u32::from(idx.get());
                     if digest.len() != alg.digest_len() {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -612,7 +589,7 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 
     fn read_pcrs_sha256(&self, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>> {
-        self.read_pcrs_for_alg(PcrAlgorithm::Sha256, pcrs)
+        self.read_pcrs_for_alg(pcr::Algorithm::Sha256, pcrs)
     }
 
     fn evict_control(&self, persistent_handle: u32, transient_handle: u32) -> io::Result<()> {
@@ -785,7 +762,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         let digest = crate::crypto::sha256_concat(&parts);
         let parameters = PolicyPcrCommandParameters {
             pcr_digest: Tpm2bBytes(digest),
-            pcr_selection: PcrSelectionList::from_pcrs(pcrs),
+            pcr_selection: pcr::SelectionList::from_pcrs(pcrs),
         };
         let policy_cmd = PolicyPcrCommand::new(session_handle, parameters);
         let handles = policy_cmd.handle_values();
@@ -838,7 +815,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         // outside_info (empty)
         Tpm2bBytes(Vec::new()).marshal(&mut params_buf);
         // creation_pcr (empty list)
-        PcrSelectionList::from_pcrs(&[]).marshal(&mut params_buf);
+        pcr::SelectionList::from_pcrs(&[]).marshal(&mut params_buf);
 
         let handles = [hierarchy.handle()];
         let cmd = build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handles, &[&[]], |b| {
@@ -980,22 +957,15 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 }
 
-/// Helper to build a three-byte PCR bitmap for SHA256 bank given list of PCR indices.
+/// Build a bank-independent three-byte PCR bitmap from PCR indices.
 /// Returns an error if any PCR index is out of range (0-23).
+// TODO(next breaking release): retire this raw-byte adapter and the command
+// &[u32] inputs in favor of Index/Bitmap; retain caller order and duplicates
+// when migrating PCR read results.
 pub fn build_pcr_bitmap(pcrs: &[u32]) -> io::Result<[u8; 3]> {
-    let mut bitmap = [0u8; 3];
-    for &p in pcrs {
-        if p > 23 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("PCR index {p} out of range (0-23)"),
-            ));
-        }
-        let byte = (p / 8) as usize;
-        let bit = p % 8;
-        bitmap[byte] |= 1u8 << bit;
-    }
-    Ok(bitmap)
+    pcr::Bitmap::try_from(pcrs)
+        .map(pcr::Bitmap::into_bytes)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
 }
 
 fn nv_read_chunk(tpm: &impl RawTpm, nv_index: u32, size: u16, offset: u16) -> io::Result<Vec<u8>> {
@@ -1871,7 +1841,7 @@ mod tests {
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use crate::types::{PcrAlgorithm, TpmtRsaDecryptScheme};
+    use crate::types::TpmtRsaDecryptScheme;
 
     /// A mock TPM that panics on any actual transmit — proving the validation
     /// rejected the request before reaching the transport layer.
@@ -1924,7 +1894,7 @@ mod validation_tests {
         let tpm = PanicTpm;
         let err = tpm.quote_with_key(0x8100_0003, &[24]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-        assert!(err.to_string().contains("out of range"));
+        assert_eq!(err.to_string(), "PCR index out of range (0-23)");
     }
 
     #[test]
@@ -1940,7 +1910,7 @@ mod validation_tests {
     fn read_pcrs_for_alg_empty_returns_empty() {
         let tpm = PanicTpm;
         let result = tpm
-            .read_pcrs_for_alg(PcrAlgorithm::Sha256, &[])
+            .read_pcrs_for_alg(pcr::Algorithm::Sha256, &[])
             .expect("empty PCR list should succeed");
         assert!(result.is_empty());
     }
@@ -1949,10 +1919,44 @@ mod validation_tests {
     fn read_pcrs_for_alg_rejects_pcr_out_of_range() {
         let tpm = PanicTpm;
         let err = tpm
-            .read_pcrs_for_alg(PcrAlgorithm::Sha256, &[24])
+            .read_pcrs_for_alg(pcr::Algorithm::Sha256, &[24])
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-        assert!(err.to_string().contains("out of range"));
+        assert_eq!(err.to_string(), "PCR index 24 out of range (0-23)");
+    }
+
+    #[test]
+    fn partial_pcr_reads_request_only_missing_indices_and_preserve_input_order() {
+        struct PartialRead;
+
+        impl RawTpm for PartialRead {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                let (bitmap, digest) = match &command[command.len() - 3..] {
+                    [0x80, 1, 0] => ([0x80, 0, 0], 7),
+                    [0, 1, 0] => ([0, 1, 0], 8),
+                    other => panic!("unexpected PCR selection {other:?}"),
+                };
+                let mut response = Vec::new();
+                crate::types::TPM_ST_NO_SESSIONS.marshal(&mut response);
+                62u32.marshal(&mut response);
+                0u32.marshal(&mut response); // success
+                1u32.marshal(&mut response); // update counter
+                1u32.marshal(&mut response); // one bank
+                ALG_SHA256.marshal(&mut response);
+                3u8.marshal(&mut response);
+                response.extend_from_slice(&bitmap);
+                1u32.marshal(&mut response); // one digest
+                32u16.marshal(&mut response);
+                response.extend_from_slice(&[digest; 32]);
+                Ok(response)
+            }
+        }
+
+        let values = PartialRead.read_pcrs_sha256(&[8, 7, 8]).unwrap();
+        assert_eq!(
+            values,
+            [(8, vec![8; 32]), (7, vec![7; 32]), (8, vec![8; 32])]
+        );
     }
 
     // ── rsa_decrypt: ciphertext size validation ─────────────────────
