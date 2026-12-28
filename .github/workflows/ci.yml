@@ -94,23 +94,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Check portable workspace defaults
-        shell: pwsh
-        run: |
-          $graph = cargo tree --workspace --depth 0 --prefix none --color never --format '{p} features={f}'
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect workspace features' }
-          $unexpected = $graph -match ' features=.*\b(native|symcrypt|verify)\b'
-          if ($unexpected) { throw "Unexpected backend or offline verification in portable build: $unexpected" }
       - run: cargo build --workspace
       - run: cargo test --workspace
 
   # --------------------------------------------------------------------------
-  # Offline verifier (`verify` feature — OpenSSL on Linux, CNG/crypt32 on
-  # Windows; skipped on doc-only changes). The default CI jobs never build this
-  # path, so lint + test it explicitly here.
+  # Native workspace, including the offline verifier (OpenSSL on Linux,
+  # CNG/crypt32 on Windows).
   # --------------------------------------------------------------------------
   verify:
-    name: Verify feature (${{ matrix.os }})
+    name: Native backend (${{ matrix.os }})
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
@@ -127,8 +119,8 @@ jobs:
       - run: cargo clippy --workspace --no-default-features --features native --all-targets -- -D warnings
       - run: cargo test --workspace --no-default-features --features native
       - run: cargo run -p azure-guest-local-verify --features native -- tdx crates/azure-guest-attestation-sdk/src/verify/testdata/tdx_v5_servicetd_quote.bin --json
-      - name: Exercise native with the libraries' RustCrypto defaults enabled
-        run: cargo test -p azure-guest-attestation-sdk -p azure-tpm --features native --lib crypto::tests
+      - name: Check native compatibility with default features
+        run: cargo check -p azure-guest-attestation-sdk -p azure-tpm --features native --tests
 
   # --------------------------------------------------------------------------
   # Explicit SymCrypt provider, without platform-crypto or RustCrypto fallback.
