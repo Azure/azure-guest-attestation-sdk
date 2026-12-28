@@ -93,6 +93,7 @@ crates/azure-guest-attestation-sdk/src/
 ├── endorsement.rs    # ThimClient — TDX endorsement retrieval from Azure THIM
 ├── endpoint.rs       # MAA regional endpoint selection
 ├── error.rs          # SDK error types
+├── evidence.rs       # CVM and TPM evidence, PCR entries and TEE proofs
 ├── parse.rs          # Stateless parsing functions (no TPM / network)
 ├── guest_attest/
 │   ├── mod.rs        # Attestation types, payload builders, TCG log collection

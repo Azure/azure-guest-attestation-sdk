@@ -29,11 +29,13 @@
 //! ```
 
 use crate::error::SdkError;
+pub use crate::evidence::{CvmEvidence, DeviceEvidence};
+use crate::evidence::{PcrEntry, TpmInfo};
 use crate::guest_attest::{
     self, GuestAttestationParameters, IsolationEvidence, IsolationInfo, IsolationType, MaaProvider,
-    OsInfo, PcrEntry, TeeProof, TpmInfo,
+    OsInfo, TeeProof,
 };
-use crate::report::{self, CvmAttestationReport, CvmReportType, RuntimeClaims};
+use crate::report::{self, CvmAttestationReport, CvmReportType};
 use crate::tpm::attestation;
 use crate::tpm::commands::TpmCommandExt;
 use crate::tpm::device::Tpm;
@@ -174,22 +176,6 @@ pub struct PlatformAttestOptions {
     pub user_data: Option<Vec<u8>>,
 }
 
-/// TEE evidence collected from the CVM hardware.
-#[derive(Debug, Clone)]
-pub struct CvmEvidence {
-    /// Auto-detected CVM report type.
-    pub report_type: CvmReportType,
-    /// Raw TEE report bytes, trimmed to the correct size for the detected type.
-    pub tee_report: Vec<u8>,
-    /// Runtime claims (if present in the NV-backed CVM report).
-    pub runtime_claims: Option<RuntimeClaims>,
-    /// Raw runtime claims bytes (empty if not present).
-    pub runtime_data: Vec<u8>,
-    /// Platform quote bytes (TD Quote for TDX, empty otherwise).
-    /// Only populated when [`CvmEvidenceOptions::fetch_platform_quote`] is `true`.
-    pub platform_quote: Vec<u8>,
-}
-
 /// Endorsement retrieved from the platform metadata service.
 #[derive(Debug, Clone)]
 pub struct Endorsement {
@@ -232,17 +218,6 @@ pub struct AttestationReport {
     /// Serialized JSON request body.
     pub json: String,
     /// PCR indices included.
-    pub pcrs: Vec<u32>,
-}
-
-/// TPM device evidence collected for attestation.
-///
-/// Bundles the serializable [`TpmInfo`] (for the guest attestation JSON request).
-#[derive(Debug, Clone)]
-pub struct DeviceEvidence {
-    /// The TPM attestation artifacts (AK cert/pub, PCR quote, ephemeral key, etc.).
-    pub tpm_info: TpmInfo,
-    /// PCR indices used in the quote.
     pub pcrs: Vec<u32>,
 }
 
