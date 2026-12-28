@@ -20,6 +20,10 @@ impl Index {
     pub const fn get(self) -> u8 {
         self.0
     }
+
+    fn position(self) -> (usize, u8) {
+        (usize::from(self.0 / 8), 1 << (self.0 % 8))
+    }
 }
 
 impl TryFrom<u32> for Index {
@@ -121,20 +125,13 @@ impl SelectionList {
             return Self(Vec::new());
         }
 
-        let mut bitmap = [0u8; 3];
+        let mut selection = Selection::empty(hash_alg);
         for &p in pcrs {
-            if p <= 23 {
-                let byte = (p / 8) as usize;
-                let bit = p % 8;
-                bitmap[byte] |= 1u8 << bit;
+            if let Ok(index) = Index::try_from(p) {
+                selection.insert(index);
             }
         }
-
-        Self(vec![Selection {
-            hash_alg,
-            size_of_select: 3,
-            select: bitmap,
-        }])
+        Self(vec![selection])
     }
 
     /// Select SHA-256 PCRs using the same rules as [`Self::from_pcrs_with_alg`].
@@ -152,6 +149,46 @@ pub struct Selection {
     pub size_of_select: u8,
     /// PCR bitmap, starting with PCR 0 in the low bit of the first byte.
     pub select: [u8; 3],
+}
+
+impl Selection {
+    fn empty(hash_alg: u16) -> Self {
+        Self {
+            hash_alg,
+            size_of_select: 3,
+            select: [0; 3],
+        }
+    }
+
+    /// Build one bank selection, rejecting the first unsupported PCR number.
+    /// An empty slice produces a bank with no bits set.
+    pub fn try_from_pcrs(algorithm: Algorithm, pcrs: &[u32]) -> Result<Self, InvalidIndex> {
+        let mut selection = Self::empty(algorithm.to_alg_id());
+        for &raw in pcrs {
+            selection.insert(Index::try_from(raw)?);
+        }
+        Ok(selection)
+    }
+
+    fn insert(&mut self, index: Index) {
+        let (byte, mask) = index.position();
+        self.select[byte] |= mask;
+    }
+
+    pub(crate) fn remove(&mut self, index: Index) -> bool {
+        let (byte, mask) = index.position();
+        let present = self.select[byte] & mask != 0;
+        self.select[byte] &= !mask;
+        present
+    }
+
+    /// Selected indices in the order that TPM2_PCR_Read returns digests.
+    pub fn indices(&self) -> impl Iterator<Item = Index> + '_ {
+        (0..=Index::MAX).map(Index).filter(|index| {
+            let (byte, mask) = index.position();
+            byte < usize::from(self.size_of_select) && self.select[byte] & mask != 0
+        })
+    }
 }
 
 impl TpmMarshal for SelectionList {
@@ -176,27 +213,27 @@ impl TpmUnmarshal for SelectionList {
         let mut v = Vec::with_capacity(count);
         for _ in 0..count {
             let hash_alg = u16::unmarshal(d, c)?;
-            let size = u8::unmarshal(d, c)?;
-            if size as usize > 3 {
+            let size = u8::unmarshal(d, c)? as usize;
+            if size > 3 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "pcr select size>3",
                 ));
             }
-            if *c + size as usize > d.len() {
+            if *c + size > d.len() {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "pcr select bytes",
                 ));
             }
             let mut arr = [0u8; 3];
-            for i in 0..size as usize {
+            for i in 0..size {
                 arr[i] = d[*c + i];
             }
-            *c += size as usize;
+            *c += size;
             v.push(Selection {
                 hash_alg,
-                size_of_select: size,
+                size_of_select: size as u8,
                 select: arr,
             });
         }
@@ -224,6 +261,18 @@ mod tests {
         assert_eq!(list.0.len(), 1);
         assert_eq!(list.0[0].hash_alg, ALG_SHA384);
         assert_eq!(list.0[0].select, [0; 3]);
+    }
+
+    #[test]
+    fn checked_selection_orders_and_deduplicates_within_declared_size() {
+        let mut bank = Selection::try_from_pcrs(Algorithm::Sha384, &[23, 8, 0, 7, 8]).unwrap();
+        assert_eq!(bank.hash_alg, ALG_SHA384);
+        assert_eq!(
+            bank.indices().map(Index::get).collect::<Vec<_>>(),
+            [0, 7, 8, 23]
+        );
+        bank.size_of_select = 1;
+        assert_eq!(bank.indices().map(Index::get).collect::<Vec<_>>(), [0, 7]);
     }
 
     // ==================== Algorithm Tests ====================

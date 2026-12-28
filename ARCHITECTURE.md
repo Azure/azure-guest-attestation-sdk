@@ -139,6 +139,10 @@ Keep command and response structures in `types` alongside the shared marshaling
 traits. Existing paths such as `types::PcrAlgorithm` remain available through
 re-exports.
 
+`pcr::Index` checks the supported range (0–23). `pcr::Selection::try_from_pcrs`
+rejects invalid indices. The existing `SelectionList::from_pcrs` and
+`from_pcrs_with_alg` constructors still ignore them for compatibility.
+
 ### AttestationClient owns the TPM
 
 `AttestationClient` holds an open `Tpm` handle internally. Callers never need to manage TPM lifecycle or pass device handles around. This keeps the public API simple:
