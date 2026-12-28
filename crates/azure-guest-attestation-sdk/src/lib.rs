@@ -52,6 +52,7 @@ pub mod endorsement;
 /// MAA regional endpoint selection (region → shared MAA base URL).
 pub mod endpoint;
 pub mod error;
+mod evidence;
 pub mod parse;
 
 // ---- Internal implementation modules (still public for advanced users) -----
