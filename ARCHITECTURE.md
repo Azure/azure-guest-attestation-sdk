@@ -80,6 +80,7 @@ crates/azure-tpm/src/               # Platform-agnostic TPM 2.0 crate
 ├── lib.rs            # Crate root — module declarations, re-exports
 ├── device.rs         # Platform TPM access (Linux /dev/tpmrm0, Windows TBS, ref TPM)
 ├── commands.rs       # TpmCommandExt trait — high-level TPM operations
+├── pcr.rs            # PCR banks, selections and bitmap encoding
 ├── types.rs          # TPM 2.0 structures and marshaling
 ├── helpers.rs        # Command buffer building utilities
 └── event_log.rs      # TCG event log parsing
@@ -129,6 +130,14 @@ crates/azure-guest-attestation-sdk/src/
 ### azure-tpm is a separate crate
 
 Platform-agnostic TPM 2.0 primitives (device access, command execution, type marshaling, event log parsing) live in the `azure-tpm` crate. The SDK depends on `azure-tpm` and re-exports its modules under `azure_guest_attestation_sdk::tpm::*` for backward compatibility. Azure-specific attestation logic (AK management, CVM report retrieval, NV index constants) stays in the SDK's `tpm::attestation` module. This separation allows `azure-tpm` to be used independently by projects that need TPM access without Azure attestation.
+
+### TPM domain modules
+
+Group related types and their operations by domain in `azure-tpm`. Import the
+module and qualify short names, for example `pcr::Algorithm` and `pcr::Selection`.
+Keep command and response structures in `types` alongside the shared marshaling
+traits. Existing paths such as `types::PcrAlgorithm` remain available through
+re-exports.
 
 ### AttestationClient owns the TPM
 

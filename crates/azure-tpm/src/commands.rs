@@ -36,7 +36,7 @@ use crate::helpers::{
     build_command_no_sessions, build_command_pw_sessions, parse_tpm_rc_with_cmd,
     tpm_rc_from_io_error,
 };
-use crate::types::PcrAlgorithm;
+use crate::pcr;
 use crate::types::command_prelude::*;
 use std::io;
 
@@ -120,8 +120,11 @@ pub trait TpmCommandExt: RawTpm {
     /// Flush a transient object from the TPM.
     fn flush_context(&self, handle: u32) -> io::Result<()>;
     /// Read PCR values for a specific hash algorithm.
-    fn read_pcrs_for_alg(&self, alg: PcrAlgorithm, pcrs: &[u32])
-    -> io::Result<Vec<(u32, Vec<u8>)>>;
+    fn read_pcrs_for_alg(
+        &self,
+        alg: pcr::Algorithm,
+        pcrs: &[u32],
+    ) -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Read PCR values from the SHA-256 bank.
     fn read_pcrs_sha256(&self, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>>;
     /// Compute a policy digest binding to the current values of the given PCRs.
@@ -329,7 +332,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             in_sensitive: empty_sensitive_create(),
             in_public: public_template.clone(),
             outside_info: Tpm2bBytes(Vec::new()),
-            creation_pcr: PcrSelectionList::from_pcrs(pcrs),
+            creation_pcr: pcr::SelectionList::from_pcrs(pcrs),
         };
         let cmd_body = CreatePrimaryCommand::new(hierarchy, parameters);
         let handle_values = cmd_body.handle_values();
@@ -424,7 +427,7 @@ impl<T: RawTpm> TpmCommandExt for T {
                 ));
             }
         }
-        let pcr_selection = PcrSelectionList::from_pcrs(pcrs);
+        let pcr_selection = pcr::SelectionList::from_pcrs(pcrs);
         let parameters = QuoteCommandParameters {
             qualifying_data: Tpm2bBytes(Vec::new()),
             scheme: TpmtSigScheme::Rsassa(ALG_SHA256),
@@ -504,7 +507,7 @@ impl<T: RawTpm> TpmCommandExt for T {
 
     fn read_pcrs_for_alg(
         &self,
-        alg: PcrAlgorithm,
+        alg: pcr::Algorithm,
         pcrs: &[u32],
     ) -> io::Result<Vec<(u32, Vec<u8>)>> {
         use std::collections::{BTreeSet, HashMap};
@@ -534,7 +537,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         // Loop issuing PCR_Read until all requested PCRs are returned or progress stalls.
         while !remaining.is_empty() {
             let remaining_vec: Vec<u32> = remaining.iter().copied().collect();
-            let selection = PcrSelectionList::from_pcrs_with_alg(&remaining_vec, alg.to_alg_id());
+            let selection = pcr::SelectionList::from_pcrs_with_alg(&remaining_vec, alg.to_alg_id());
             let cmd_body = PcrReadCommand::new(selection.clone());
             let handles = cmd_body.handle_values();
             let cmd = build_command_no_sessions(TpmCommandCode::PcrRead, &handles, |b| {
@@ -612,7 +615,7 @@ impl<T: RawTpm> TpmCommandExt for T {
     }
 
     fn read_pcrs_sha256(&self, pcrs: &[u32]) -> io::Result<Vec<(u32, Vec<u8>)>> {
-        self.read_pcrs_for_alg(PcrAlgorithm::Sha256, pcrs)
+        self.read_pcrs_for_alg(pcr::Algorithm::Sha256, pcrs)
     }
 
     fn evict_control(&self, persistent_handle: u32, transient_handle: u32) -> io::Result<()> {
@@ -785,7 +788,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         let digest = crate::crypto::sha256_concat(&parts);
         let parameters = PolicyPcrCommandParameters {
             pcr_digest: Tpm2bBytes(digest),
-            pcr_selection: PcrSelectionList::from_pcrs(pcrs),
+            pcr_selection: pcr::SelectionList::from_pcrs(pcrs),
         };
         let policy_cmd = PolicyPcrCommand::new(session_handle, parameters);
         let handles = policy_cmd.handle_values();
@@ -838,7 +841,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         // outside_info (empty)
         Tpm2bBytes(Vec::new()).marshal(&mut params_buf);
         // creation_pcr (empty list)
-        PcrSelectionList::from_pcrs(&[]).marshal(&mut params_buf);
+        pcr::SelectionList::from_pcrs(&[]).marshal(&mut params_buf);
 
         let handles = [hierarchy.handle()];
         let cmd = build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handles, &[&[]], |b| {
@@ -1871,7 +1874,7 @@ mod tests {
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use crate::types::{PcrAlgorithm, TpmtRsaDecryptScheme};
+    use crate::types::TpmtRsaDecryptScheme;
 
     /// A mock TPM that panics on any actual transmit — proving the validation
     /// rejected the request before reaching the transport layer.
@@ -1940,7 +1943,7 @@ mod validation_tests {
     fn read_pcrs_for_alg_empty_returns_empty() {
         let tpm = PanicTpm;
         let result = tpm
-            .read_pcrs_for_alg(PcrAlgorithm::Sha256, &[])
+            .read_pcrs_for_alg(pcr::Algorithm::Sha256, &[])
             .expect("empty PCR list should succeed");
         assert!(result.is_empty());
     }
@@ -1949,7 +1952,7 @@ mod validation_tests {
     fn read_pcrs_for_alg_rejects_pcr_out_of_range() {
         let tpm = PanicTpm;
         let err = tpm
-            .read_pcrs_for_alg(PcrAlgorithm::Sha256, &[24])
+            .read_pcrs_for_alg(pcr::Algorithm::Sha256, &[24])
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert!(err.to_string().contains("out of range"));

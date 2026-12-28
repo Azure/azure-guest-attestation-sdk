@@ -6,7 +6,7 @@
     reason = "internal implementation; documentation deferred"
 )]
 
-use crate::types::PcrAlgorithm;
+use crate::pcr;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -60,7 +60,7 @@ pub struct Event {
 }
 
 impl Event {
-    pub fn digest_for_algorithm(&self, alg: PcrAlgorithm) -> Option<&[u8]> {
+    pub fn digest_for_algorithm(&self, alg: pcr::Algorithm) -> Option<&[u8]> {
         let alg_id = alg.to_alg_id();
         self.digests
             .iter()
@@ -383,7 +383,7 @@ fn parse_event_log_with_event1_spec(data: &[u8]) -> io::Result<EventLog> {
         has_multiple_algorithms = spec
             .algorithms
             .iter()
-            .any(|alg| alg.algorithm_id != PcrAlgorithm::Sha1.to_alg_id());
+            .any(|alg| alg.algorithm_id != pcr::Algorithm::Sha1.to_alg_id());
     }
 
     events.push(spec_event);
@@ -559,7 +559,7 @@ fn parse_event2_entries_from(
     Ok(())
 }
 
-pub fn replay_pcrs(events: &[Event], alg: PcrAlgorithm) -> BTreeMap<u32, Vec<u8>> {
+pub fn replay_pcrs(events: &[Event], alg: pcr::Algorithm) -> BTreeMap<u32, Vec<u8>> {
     let digest_len = alg.digest_len();
     let mut state: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
 
@@ -631,11 +631,11 @@ pub fn is_mostly_printable(data: &[u8]) -> bool {
     printable * 100 / data.len().max(1) >= 80
 }
 
-fn extend_digest(alg: PcrAlgorithm, current: &[u8], measurement: &[u8]) -> Vec<u8> {
+fn extend_digest(alg: pcr::Algorithm, current: &[u8], measurement: &[u8]) -> Vec<u8> {
     match alg {
-        PcrAlgorithm::Sha1 => crate::crypto::sha1_concat(&[current, measurement]),
-        PcrAlgorithm::Sha256 => crate::crypto::sha256_concat(&[current, measurement]),
-        PcrAlgorithm::Sha384 => crate::crypto::sha384_concat(&[current, measurement]),
+        pcr::Algorithm::Sha1 => crate::crypto::sha1_concat(&[current, measurement]),
+        pcr::Algorithm::Sha256 => crate::crypto::sha256_concat(&[current, measurement]),
+        pcr::Algorithm::Sha384 => crate::crypto::sha384_concat(&[current, measurement]),
     }
 }
 
@@ -716,7 +716,7 @@ fn parse_spec_id_event(data: &[u8]) -> io::Result<SpecIdEvent> {
 }
 
 fn parse_event1_digests(data: &[u8], cursor: &mut usize) -> io::Result<Vec<EventDigest>> {
-    let sha1_len = PcrAlgorithm::Sha1.digest_len();
+    let sha1_len = pcr::Algorithm::Sha1.digest_len();
     let end = (*cursor)
         .checked_add(sha1_len)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "digest overflow"))?;
@@ -729,7 +729,7 @@ fn parse_event1_digests(data: &[u8], cursor: &mut usize) -> io::Result<Vec<Event
     let digest = data[*cursor..end].to_vec();
     *cursor = end;
     Ok(vec![EventDigest {
-        alg_id: PcrAlgorithm::Sha1.to_alg_id(),
+        alg_id: pcr::Algorithm::Sha1.to_alg_id(),
         digest,
     }])
 }
@@ -827,7 +827,7 @@ fn digest_len_for_alg(alg_id: u16, overrides: &BTreeMap<u16, usize>) -> Option<u
     if let Some(len) = overrides.get(&alg_id) {
         return Some(*len);
     }
-    PcrAlgorithm::from_alg_id(alg_id).map(|alg| alg.digest_len())
+    pcr::Algorithm::from_alg_id(alg_id).map(|alg| alg.digest_len())
 }
 
 fn load_explicit_logs(path: &Path) -> io::Result<(Vec<Vec<u8>>, Vec<PathBuf>)> {
@@ -931,7 +931,7 @@ fn parse_json_event_log(data: &[u8]) -> io::Result<EventLog> {
 fn convert_json_event(raw_line: &str, parsed: JsonTextEvent) -> io::Result<Event> {
     let mut digests = Vec::new();
     for digest in &parsed.digests {
-        let alg = match PcrAlgorithm::from_str(&digest.hash_alg) {
+        let alg = match pcr::Algorithm::from_str(&digest.hash_alg) {
             Ok(alg) => alg,
             Err(_) => continue,
         };
@@ -1025,7 +1025,6 @@ struct JsonDigestEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::PcrAlgorithm;
 
     // -----------------------------------------------------------------------
     // event_type_description tests
@@ -1142,17 +1141,17 @@ mod tests {
             event_type: 0,
             digests: vec![
                 EventDigest {
-                    alg_id: PcrAlgorithm::Sha1.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha1.to_alg_id(),
                     digest: vec![0xAA; 20],
                 },
                 EventDigest {
-                    alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                     digest: vec![0xBB; 32],
                 },
             ],
             event_data: vec![],
         };
-        let sha256 = event.digest_for_algorithm(PcrAlgorithm::Sha256).unwrap();
+        let sha256 = event.digest_for_algorithm(pcr::Algorithm::Sha256).unwrap();
         assert_eq!(sha256.len(), 32);
         assert!(sha256.iter().all(|&b| b == 0xBB));
     }
@@ -1163,12 +1162,12 @@ mod tests {
             pcr_index: 0,
             event_type: 0,
             digests: vec![EventDigest {
-                alg_id: PcrAlgorithm::Sha1.to_alg_id(),
+                alg_id: pcr::Algorithm::Sha1.to_alg_id(),
                 digest: vec![0xAA; 20],
             }],
             event_data: vec![],
         };
-        assert!(event.digest_for_algorithm(PcrAlgorithm::Sha384).is_none());
+        assert!(event.digest_for_algorithm(pcr::Algorithm::Sha384).is_none());
     }
 
     // -----------------------------------------------------------------------
@@ -1241,7 +1240,7 @@ mod tests {
     #[test]
     fn replay_pcrs_empty_events() {
         let events: Vec<Event> = vec![];
-        let pcrs = replay_pcrs(&events, PcrAlgorithm::Sha256);
+        let pcrs = replay_pcrs(&events, pcr::Algorithm::Sha256);
         assert!(pcrs.is_empty());
     }
 
@@ -1252,12 +1251,12 @@ mod tests {
             pcr_index: 0,
             event_type: 0x01,
             digests: vec![EventDigest {
-                alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                 digest: measurement.clone(),
             }],
             event_data: vec![],
         }];
-        let pcrs = replay_pcrs(&events, PcrAlgorithm::Sha256);
+        let pcrs = replay_pcrs(&events, pcr::Algorithm::Sha256);
         assert_eq!(pcrs.len(), 1);
         let pcr0 = pcrs.get(&0).unwrap();
         assert_eq!(pcr0.len(), 32);
@@ -1272,7 +1271,7 @@ mod tests {
                 pcr_index: 0,
                 event_type: 0x01,
                 digests: vec![EventDigest {
-                    alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                     digest: vec![0x01; 32],
                 }],
                 event_data: vec![],
@@ -1281,13 +1280,13 @@ mod tests {
                 pcr_index: 7,
                 event_type: 0x04,
                 digests: vec![EventDigest {
-                    alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                     digest: vec![0x02; 32],
                 }],
                 event_data: vec![],
             },
         ];
-        let pcrs = replay_pcrs(&events, PcrAlgorithm::Sha256);
+        let pcrs = replay_pcrs(&events, pcr::Algorithm::Sha256);
         assert_eq!(pcrs.len(), 2);
         assert!(pcrs.contains_key(&0));
         assert!(pcrs.contains_key(&7));
@@ -1300,7 +1299,7 @@ mod tests {
                 pcr_index: 0,
                 event_type: 0x01,
                 digests: vec![EventDigest {
-                    alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                     digest: vec![0xAA; 32],
                 }],
                 event_data: vec![],
@@ -1309,14 +1308,14 @@ mod tests {
                 pcr_index: 0,
                 event_type: 0x02,
                 digests: vec![EventDigest {
-                    alg_id: PcrAlgorithm::Sha256.to_alg_id(),
+                    alg_id: pcr::Algorithm::Sha256.to_alg_id(),
                     digest: vec![0xBB; 32],
                 }],
                 event_data: vec![],
             },
         ];
-        let pcrs1 = replay_pcrs(&events, PcrAlgorithm::Sha256);
-        let pcrs2 = replay_pcrs(&events, PcrAlgorithm::Sha256);
+        let pcrs1 = replay_pcrs(&events, pcr::Algorithm::Sha256);
+        let pcrs2 = replay_pcrs(&events, pcr::Algorithm::Sha256);
         assert_eq!(pcrs1.get(&0), pcrs2.get(&0));
     }
 
@@ -1326,13 +1325,13 @@ mod tests {
             pcr_index: 0,
             event_type: 0x01,
             digests: vec![EventDigest {
-                alg_id: PcrAlgorithm::Sha1.to_alg_id(),
+                alg_id: pcr::Algorithm::Sha1.to_alg_id(),
                 digest: vec![0x01; 20],
             }],
             event_data: vec![],
         }];
         // Request SHA256 replay but events only have SHA1
-        let pcrs = replay_pcrs(&events, PcrAlgorithm::Sha256);
+        let pcrs = replay_pcrs(&events, pcr::Algorithm::Sha256);
         assert!(pcrs.is_empty());
     }
 
