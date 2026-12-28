@@ -8,6 +8,43 @@ use std::fmt;
 use std::io;
 use std::str::FromStr;
 
+/// A PCR index representable by this crate's three-byte selection bitmap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Index(u8);
+
+impl Index {
+    /// Largest supported PCR index.
+    pub const MAX: u8 = 23;
+
+    /// Return the zero-based PCR number.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<u32> for Index {
+    type Error = InvalidIndex;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        if value > u32::from(Self::MAX) {
+            return Err(InvalidIndex(value));
+        }
+        Ok(Self(value as u8))
+    }
+}
+
+/// A PCR number outside the supported range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidIndex(u32);
+
+impl fmt::Display for InvalidIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PCR index {} out of range (0-{})", self.0, Index::MAX)
+    }
+}
+
+impl std::error::Error for InvalidIndex {}
+
 /// Hash algorithm identifying a PCR bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Algorithm {
@@ -170,6 +207,24 @@ impl TpmUnmarshal for SelectionList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_checks_range_before_narrowing() {
+        for raw in [0, 7, 8, 23] {
+            assert_eq!(u32::from(Index::try_from(raw).unwrap().get()), raw);
+        }
+        for raw in [24, 256, u32::MAX] {
+            assert!(Index::try_from(raw).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_only_input_retains_an_empty_bank() {
+        let list = SelectionList::from_pcrs_with_alg(&[24, 256], ALG_SHA384);
+        assert_eq!(list.0.len(), 1);
+        assert_eq!(list.0[0].hash_alg, ALG_SHA384);
+        assert_eq!(list.0[0].select, [0; 3]);
+    }
 
     // ==================== Algorithm Tests ====================
 
