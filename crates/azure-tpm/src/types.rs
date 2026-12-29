@@ -843,43 +843,6 @@ impl StartAuthSessionResponse {
     }
 }
 
-// PolicyPCR ----------------------------------------------------------------
-define_handle_struct!(PolicyPcrCommandHandles { session_handle });
-
-#[derive(Debug, Clone)]
-pub struct PolicyPcrCommandParameters {
-    pub pcr_digest: Tpm2bBytes, // often empty
-    pub pcr_selection: pcr::SelectionList,
-}
-
-impl TpmMarshal for PolicyPcrCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.pcr_digest.marshal(buf);
-        self.pcr_selection.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PolicyPcrCommand {
-    pub header: TpmCommandHeader,
-    pub handles: PolicyPcrCommandHandles,
-    pub parameters: PolicyPcrCommandParameters,
-}
-
-impl PolicyPcrCommand {
-    pub fn new(session_handle: u32, parameters: PolicyPcrCommandParameters) -> Self {
-        Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PolicyPCR),
-            handles: PolicyPcrCommandHandles { session_handle },
-            parameters,
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 1] {
-        self.handles.to_array()
-    }
-}
-
 // PolicyGetDigest ----------------------------------------------------------
 define_handle_struct!(PolicyGetDigestCommandHandles { session_handle });
 
@@ -3156,14 +3119,14 @@ pub mod command_prelude {
         NvUndefineSpaceResponseParameters, NvWriteCommand, NvWriteCommandHandles,
         NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters,
         PolicyGetDigestCommand, PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters,
-        PolicyGetDigestResponse, PolicyGetDigestResponseParameters, PolicyPcrCommand,
-        PolicyPcrCommandHandles, PolicyPcrCommandParameters, QuoteCommand, QuoteCommandHandles,
-        QuoteCommandParameters, QuoteResponse, QuoteResponseParameters, ReadPublicCommand,
-        ReadPublicCommandHandles, ReadPublicCommandParameters, ReadPublicResponse,
-        ReadPublicResponseParameters, RsaDecryptCommand, RsaDecryptCommandHandles,
-        RsaDecryptCommandParameters, RsaDecryptResponse, RsaDecryptResponseParameters, SignCommand,
-        SignCommandHandles, SignCommandParameters, SignResponse, SignResponseParameters,
-        StartAuthSessionCommand, StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
+        PolicyGetDigestResponse, PolicyGetDigestResponseParameters, QuoteCommand,
+        QuoteCommandHandles, QuoteCommandParameters, QuoteResponse, QuoteResponseParameters,
+        ReadPublicCommand, ReadPublicCommandHandles, ReadPublicCommandParameters,
+        ReadPublicResponse, ReadPublicResponseParameters, RsaDecryptCommand,
+        RsaDecryptCommandHandles, RsaDecryptCommandParameters, RsaDecryptResponse,
+        RsaDecryptResponseParameters, SignCommand, SignCommandHandles, SignCommandParameters,
+        SignResponse, SignResponseParameters, StartAuthSessionCommand,
+        StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
         StartAuthSessionResponse, StartAuthSessionResponseHandles,
         StartAuthSessionResponseParameters, SymDefObject, TPM_ECC_NIST_P256, TPM_ECC_NIST_P384,
         Tpm2bBytes, Tpm2bMaxNvBuffer, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicEcc,

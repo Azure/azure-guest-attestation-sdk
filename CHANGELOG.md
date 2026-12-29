@@ -100,9 +100,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pcr::{Algorithm, Selection, SelectionList}` under `azure_tpm` or
   `azure_guest_attestation_sdk::tpm`. `PcrSelectionList` is no longer in
   `types::command_prelude`. Selection behavior and `TpmCommandExt` calls
-  are unchanged. When releasing
-  the SDK, set its minimum `azure-tpm` dependency to the first version
-  shipping `wire::pcr`.
+  are unchanged.
+
+- **Breaking:** Import these messages directly from `wire` instead of
+  `types` or `types::command_prelude`. Names are unchanged. Paths are
+  relative to `azure_tpm` or `azure_guest_attestation_sdk::tpm`.
+
+  | Items | New module |
+  | --- | --- |
+  | `PolicyPcrCommand`, `PolicyPcrCommandHandles`, `PolicyPcrCommandParameters` | `wire::session` |
+
+  When releasing the SDK, set its minimum `azure-tpm` dependency to the
+  first version shipping these modules.
 
 - **Breaking:** `tpm::attestation::get_user_data_nv` now returns
   `io::Result<Option<UserData<'static>>>` instead of

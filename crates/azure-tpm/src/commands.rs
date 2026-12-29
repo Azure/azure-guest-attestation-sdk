@@ -755,11 +755,11 @@ impl<T: RawTpm> TpmCommandExt for T {
         let values = self.read_pcrs_sha256(pcrs)?;
         let parts: Vec<&[u8]> = values.iter().map(|(_, v)| v.as_slice()).collect();
         let digest = crate::crypto::sha256_concat(&parts);
-        let parameters = PolicyPcrCommandParameters {
+        let parameters = wire::session::PolicyPcrCommandParameters {
             pcr_digest: Tpm2bBytes(digest),
             pcr_selection: pcr::SelectionList::from_pcrs(pcrs),
         };
-        let policy_cmd = PolicyPcrCommand::new(session_handle, parameters);
+        let policy_cmd = wire::session::PolicyPcrCommand::new(session_handle, parameters);
         let handles = policy_cmd.handle_values();
         let buf = build_command_no_sessions(TpmCommandCode::PolicyPCR, &handles, |b| {
             policy_cmd.parameters.marshal(b);
