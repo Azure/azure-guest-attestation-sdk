@@ -215,6 +215,22 @@ constructors, raw-byte bitmap helper, and public selection fields with the typed
 model. Preserve read-result ordering and duplicates independently of set
 membership; do not silently change invalid-input policy during that migration.
 
+#### Follow-up: validate TPM response authorization
+
+- [ ] Add request-aware response authorization validation to typed execution.
+  Check response tags, authorization-area boundaries, expected session counts,
+  and fields appropriate to the supported password and unkeyed policy sessions.
+  Cover missing, truncated, unexpected and malformed entries, multiple sessions,
+  and commands without authorization. Keep pure wire decoding separate from
+  request-aware validation, and document the intentional tightening of accepted
+  responses.
+
+Password sessions do not provide response HMACs. Full cryptographic response
+authentication is a separate feature requiring a stateful session abstraction
+that retains keys and nonces, generates request HMACs and verifies response
+HMACs. Until that exists, retain explicit documentation that decoded responses
+are not session-authenticated.
+
 ### AttestationClient owns the TPM
 
 `AttestationClient` holds an open `Tpm` handle internally. Callers never need to manage TPM lifecycle or pass device handles around. This keeps the public API simple:
