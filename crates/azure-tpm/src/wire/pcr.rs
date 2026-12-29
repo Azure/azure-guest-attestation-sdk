@@ -113,6 +113,46 @@ mod tests {
     use crate::types::{ALG_SHA256, TPM_ST_NO_SESSIONS};
 
     #[test]
+    fn pcr_read_from_bytes_preserves_standalone_errors() {
+        for (response, kind, message) in [
+            (
+                "",
+                io::ErrorKind::UnexpectedEof,
+                "TPM response header truncated",
+            ),
+            (
+                "80010000000b00000000",
+                io::ErrorKind::InvalidData,
+                "TPM response size larger than buffer",
+            ),
+            (
+                "80010000000a00000101",
+                io::ErrorKind::Other,
+                "PcrRead returned error 0x00000101",
+            ),
+            ("80010000000a00000000", io::ErrorKind::UnexpectedEof, "u32"),
+        ] {
+            let err = ReadResponse::from_bytes(&hex::decode(response).unwrap()).unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn pcr_read_from_bytes_preserves_length_tolerance() {
+        let mut response = hex::decode("800100000016000000000000002a0000000000000000").unwrap();
+        response.push(0xff);
+        for declared in [10u32, 22] {
+            response[2..6].copy_from_slice(&declared.to_be_bytes());
+            let parsed = ReadResponse::from_bytes(&response).unwrap();
+            assert_eq!(parsed.header.size, declared);
+            assert_eq!(parsed.parameters.update_counter, 42);
+            assert!(parsed.parameters.selections.is_empty());
+            assert!(parsed.parameters.digests.is_empty());
+        }
+    }
+
+    #[test]
     fn pcr_read_session_parameter_size() {
         // Header, parameter size, then an update counter and two empty lists.
         let mut response = [

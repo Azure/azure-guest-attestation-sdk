@@ -2054,6 +2054,93 @@ mod validation_tests {
         assert_eq!(err.to_string(), "PCR index 24 out of range (0-23)");
     }
 
+    struct FixedPcrResponse<'a>(&'a [u8]);
+
+    impl RawTpm for FixedPcrResponse<'_> {
+        fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+            assert_eq!(
+                hex::encode(command),
+                "8001000000140000017e00000001000b03010000"
+            );
+            Ok(self.0.to_vec())
+        }
+    }
+
+    #[test]
+    fn pcr_read_preserves_response_errors() {
+        for (response, kind, message) in [
+            ("", io::ErrorKind::UnexpectedEof, "TPM response too short"),
+            (
+                "80010000000b00000101",
+                io::ErrorKind::InvalidData,
+                "response length mismatch (declared 11 actual 10)",
+            ),
+            (
+                "80010000000900000000",
+                io::ErrorKind::InvalidData,
+                "response length mismatch (declared 9 actual 10)",
+            ),
+            (
+                "80010000000a00000000",
+                io::ErrorKind::UnexpectedEof,
+                "PCR_Read response too short",
+            ),
+            (
+                "80010000000d00000000000000",
+                io::ErrorKind::UnexpectedEof,
+                "PCR_Read response too short",
+            ),
+            (
+                "80010000000e0000000000000000",
+                io::ErrorKind::UnexpectedEof,
+                "u32",
+            ),
+            (
+                "80020000000e0000000000000001",
+                io::ErrorKind::UnexpectedEof,
+                "PcrRead response parameter size exceeds buffer",
+            ),
+            (
+                "80020000001a000000000000000b0000002a0000000000000000",
+                io::ErrorKind::InvalidData,
+                "PcrRead response parameter size mismatch",
+            ),
+        ] {
+            let response = hex::decode(response).unwrap();
+            let err = FixedPcrResponse(&response)
+                .read_pcrs_sha256(&[0])
+                .unwrap_err();
+            assert_eq!(err.kind(), kind);
+            assert_eq!(err.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn pcr_read_preserves_structured_tpm_errors() {
+        let response = hex::decode("80010000000a00000101").unwrap();
+        let err = FixedPcrResponse(&response)
+            .read_pcrs_sha256(&[0])
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        let inner = err
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<crate::TpmError>()
+            .unwrap();
+        match inner {
+            crate::TpmError::Tpm {
+                rc,
+                description,
+                command,
+            } => {
+                assert_eq!(*rc, 0x101);
+                assert_eq!(description, "FMT0 base=INITIALIZE(0x01)");
+                assert_eq!(*command, Some(TpmCommandCode::PcrRead));
+            }
+            other => panic!("expected TPM error, got {other:?}"),
+        }
+    }
+
     #[test]
     fn partial_pcr_reads_request_only_missing_indices_and_preserve_input_order() {
         struct PartialRead;
