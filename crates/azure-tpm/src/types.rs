@@ -11,7 +11,6 @@
 
 // Command structs now mirror the TPM wire format as (header, handles, parameters)
 // to make command construction and parsing more explicit.
-use crate::pcr;
 use bitfield_struct::bitfield;
 use std::io;
 use std::sync::OnceLock;
@@ -264,142 +263,6 @@ macro_rules! define_handle_struct {
             }
         }
     };
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommandHandles {
-    pub hierarchy: Hierarchy,
-}
-
-impl CreatePrimaryCommandHandles {
-    pub fn to_array(&self) -> [u32; 1] {
-        [self.hierarchy.handle()]
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommandParameters {
-    pub in_sensitive: Tpm2bSensitiveCreate,
-    pub in_public: Tpm2bPublic,
-    pub outside_info: Tpm2bBytes,
-    pub creation_pcr: pcr::SelectionList,
-}
-
-impl TpmMarshal for CreatePrimaryCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.in_sensitive.marshal(buf);
-        self.in_public.marshal(buf);
-        self.outside_info.marshal(buf);
-        self.creation_pcr.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommand {
-    pub header: TpmCommandHeader,
-    pub handles: CreatePrimaryCommandHandles,
-    pub parameters: CreatePrimaryCommandParameters,
-}
-
-impl CreatePrimaryCommand {
-    pub fn new(hierarchy: Hierarchy, parameters: CreatePrimaryCommandParameters) -> Self {
-        Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::CreatePrimary),
-            handles: CreatePrimaryCommandHandles { hierarchy },
-            parameters,
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 1] {
-        self.handles.to_array()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponseHandles {
-    pub object_handle: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponseParameters {
-    pub out_public: Tpm2bPublic,
-    pub creation_data: Tpm2bBytes,
-    pub creation_hash: Tpm2bBytes,
-    pub creation_ticket: Vec<u8>,
-    pub name: Tpm2bBytes,
-    pub qualified_name: Tpm2bBytes,
-}
-
-impl CreatePrimaryResponseParameters {
-    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let _param_size = u32::unmarshal(d, c)?;
-
-        let out_public = Tpm2bPublic::unmarshal(d, c)?;
-        let creation_data = Tpm2bBytes::unmarshal(d, c)?;
-        let creation_hash = Tpm2bBytes::unmarshal(d, c)?;
-        if *c + 2 + 4 > d.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ticket header",
-            ));
-        }
-        let start = *c;
-        *c += 2 + 4;
-        let digest = Tpm2bBytes::unmarshal(d, c)?;
-        let ticket_slice = &d[start..start + 2 + 4 + 2 + digest.0.len()];
-        let creation_ticket = ticket_slice.to_vec();
-        let name = Tpm2bBytes::unmarshal(d, c)?;
-        let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
-        Ok(CreatePrimaryResponseParameters {
-            out_public,
-            creation_data,
-            creation_hash,
-            creation_ticket,
-            name,
-            qualified_name,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponse {
-    pub header: TpmResponseHeader,
-    pub handles: CreatePrimaryResponseHandles,
-    pub parameters: CreatePrimaryResponseParameters,
-}
-
-impl CreatePrimaryResponse {
-    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
-        if header.return_code != 0 {
-            return Err(io::Error::other(format!(
-                "CreatePrimary returned error 0x{:08x}",
-                header.return_code
-            )));
-        }
-        if cursor + 4 > bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "CreatePrimary response missing object handle",
-            ));
-        }
-        let object_handle = u32::from_be_bytes([
-            bytes[cursor],
-            bytes[cursor + 1],
-            bytes[cursor + 2],
-            bytes[cursor + 3],
-        ]);
-        cursor += 4;
-
-        let mut param_cursor = cursor;
-        let parameters = CreatePrimaryResponseParameters::unmarshal(bytes, &mut param_cursor)?;
-
-        Ok(CreatePrimaryResponse {
-            header,
-            handles: CreatePrimaryResponseHandles { object_handle },
-            parameters,
-        })
-    }
 }
 
 // TPM2_Load --------------------------------------------------------------
@@ -2937,9 +2800,7 @@ impl VerifySignatureResponse {
 pub mod command_prelude {
     pub use super::{
         ALG_ECC, ALG_ECDSA, ALG_SHA256, CertifyCommand, CertifyCommandHandles,
-        CertifyCommandParameters, CertifyResponse, CertifyResponseParameters, CreatePrimaryCommand,
-        CreatePrimaryCommandHandles, CreatePrimaryCommandParameters, CreatePrimaryResponse,
-        CreatePrimaryResponseHandles, CreatePrimaryResponseParameters, EccScheme,
+        CertifyCommandParameters, CertifyResponse, CertifyResponseParameters, EccScheme,
         EvictControlCommand, EvictControlCommandHandles, EvictControlCommandParameters,
         EvictControlResponse, EvictControlResponseParameters, FlushContextCommand,
         FlushContextCommandHandles, FlushContextCommandParameters, Hierarchy, LoadCommand,
@@ -3129,51 +2990,6 @@ mod tests {
 
         let parsed = UnsealResponse::from_bytes(&response).expect("unseal resp");
         assert_eq!(parsed.parameters.out_data.0, data);
-    }
-
-    #[test]
-    fn create_primary_response_unmarshal() {
-        // Synthesize a minimal CreatePrimaryResponse parameter section after header.
-        // Layout: handle, paramSize, outPublic, creationData, creationHash, ticket, name, qualifiedName.
-        let handle: u32 = 0x8100_0001;
-        let pub_area = rsa_unrestricted_sign_decrypt_public();
-        // Build the parameter area (excluding handle + paramSize) first so we can compute paramSize.
-        let mut param_tail = Vec::new();
-        pub_area.marshal(&mut param_tail); // TPM2B_PUBLIC
-        // creationData (empty TPM2B -> size=0)
-        (0u16).marshal(&mut param_tail);
-        // creationHash (empty TPM2B)
-        (0u16).marshal(&mut param_tail);
-        // ticket: tag(u16)=0x8021 (TPM_ST_CREATION), hierarchy(u32)=0, digest(empty TPM2B_DIGEST)
-        0x8021u16.marshal(&mut param_tail);
-        0u32.marshal(&mut param_tail);
-        (0u16).marshal(&mut param_tail); // digest size 0
-        // name (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
-        // qualifiedName (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
-
-        let param_size = param_tail.len() as u32;
-        let mut params = Vec::new();
-        handle.marshal(&mut params);
-        param_size.marshal(&mut params);
-        params.extend_from_slice(&param_tail);
-
-        let mut response = Vec::new();
-        response.extend_from_slice(&TPM_ST_SESSIONS.to_be_bytes());
-        let total_size = (10 + params.len()) as u32;
-        response.extend_from_slice(&total_size.to_be_bytes());
-        response.extend_from_slice(&0u32.to_be_bytes()); // SUCCESS
-        response.extend_from_slice(&params);
-
-        let parsed = CreatePrimaryResponse::from_bytes(&response).expect("create primary parse");
-        assert_eq!(parsed.header.tag, TPM_ST_SESSIONS);
-        assert_eq!(parsed.handles.object_handle, handle);
-        assert_eq!(parsed.parameters.out_public.inner.key_bits, 2048);
-        assert!(parsed.parameters.creation_data.0.is_empty());
-        assert!(parsed.parameters.creation_hash.0.is_empty());
-        assert!(parsed.parameters.name.0.is_empty());
-        assert!(parsed.parameters.qualified_name.0.is_empty());
     }
 
     #[test]

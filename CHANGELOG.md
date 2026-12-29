@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | --- | --- |
   | `PolicyPcrCommand`, `PolicyPcrCommandHandles`, `PolicyPcrCommandParameters` | `wire::session` |
   | `QuoteCommand*`, `QuoteResponse*`, `ParsedQuoteAttest`, `parse_quote_attestation` | `wire::attestation` |
+  | `CreatePrimaryCommand*`, `CreatePrimaryResponse*` | `wire::object` |
 
   When releasing the SDK, set its minimum `azure-tpm` dependency to the
   first version shipping these modules.

@@ -328,13 +328,13 @@ impl<T: RawTpm> TpmCommandExt for T {
         public_template: Tpm2bPublic,
         pcrs: &[u32],
     ) -> io::Result<CreatedPrimary> {
-        let parameters = CreatePrimaryCommandParameters {
+        let parameters = wire::object::CreatePrimaryCommandParameters {
             in_sensitive: empty_sensitive_create(),
-            in_public: public_template.clone(),
+            in_public: public_template,
             outside_info: Tpm2bBytes(Vec::new()),
             creation_pcr: pcr::SelectionList::from_pcrs(pcrs),
         };
-        let cmd_body = CreatePrimaryCommand::new(hierarchy, parameters);
+        let cmd_body = wire::object::CreatePrimaryCommand::new(hierarchy, parameters);
         let handle_values = cmd_body.handle_values();
         let cmd =
             build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handle_values, &[&[]], |b| {
@@ -352,7 +352,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             ));
         }
         // Response layout: header (10) + handle (4) + paramSize (4) + parameters.
-        let parsed = CreatePrimaryResponse::from_bytes(&resp)?;
+        let parsed = wire::object::CreatePrimaryResponse::from_bytes(&resp)?;
         let public_bytes = {
             // Re-marshal the returned out_public to return canonical TPM2B form
             let mut b = Vec::new();
@@ -797,32 +797,18 @@ impl<T: RawTpm> TpmCommandExt for T {
         hierarchy: Hierarchy,
         public_template: Tpm2bPublicEcc,
     ) -> io::Result<CreatedPrimary> {
-        // ECC CreatePrimary: marshal the ECC public template
-        let mut template_buf = Vec::new();
-        public_template.marshal(&mut template_buf);
-
-        // Build command with marshalled ECC template
-        let mut params_buf = Vec::new();
-        // in_sensitive (empty)
-        empty_sensitive_create().marshal(&mut params_buf);
-        // in_public (ECC template)
-        params_buf.extend_from_slice(&template_buf);
-        // outside_info (empty)
-        Tpm2bBytes(Vec::new()).marshal(&mut params_buf);
-        // creation_pcr (empty list)
-        pcr::SelectionList::from_pcrs(&[]).marshal(&mut params_buf);
-
         let handles = [hierarchy.handle()];
         let cmd = build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handles, &[&[]], |b| {
-            b.extend_from_slice(&params_buf);
+            empty_sensitive_create().marshal(b);
+            public_template.marshal(b);
+            Tpm2bBytes(Vec::new()).marshal(b); // outsideInfo
+            pcr::SelectionList::from_pcrs(&[]).marshal(b);
         });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::CreatePrimary)?;
 
-        // Reuse the same response parser as create_primary (RSA).
-        // CreatePrimaryResponse handles both RSA and ECC public areas.
-        let parsed = CreatePrimaryResponse::from_bytes(&resp)?;
+        let parsed = wire::object::CreatePrimaryResponse::from_bytes(&resp)?;
         let public_bytes = {
             let mut b = Vec::new();
             parsed.parameters.out_public.marshal(&mut b);
