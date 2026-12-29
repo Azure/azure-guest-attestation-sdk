@@ -215,12 +215,6 @@ constructors, raw-byte bitmap helper, and public selection fields with the typed
 model. Preserve read-result ordering and duplicates independently of set
 membership; do not silently change invalid-input policy during that migration.
 
-#### Follow-up: validate TPM response authorization
-
-Tracked in [Azure/azure-guest-attestation-sdk#112](https://github.com/Azure/azure-guest-attestation-sdk/issues/112).
-The issue covers request-aware structural validation for supported authorization
-modes; full stateful HMAC authentication remains a separate feature.
-
 ### AttestationClient owns the TPM
 
 `AttestationClient` holds an open `Tpm` handle internally. Callers never need to manage TPM lifecycle or pass device handles around. This keeps the public API simple:
