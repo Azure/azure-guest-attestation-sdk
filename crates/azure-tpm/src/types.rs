@@ -11,13 +11,10 @@
 
 // Command structs now mirror the TPM wire format as (header, handles, parameters)
 // to make command construction and parsing more explicit.
+use crate::pcr;
 use bitfield_struct::bitfield;
 use std::io;
 use std::sync::OnceLock;
-
-pub use crate::pcr::{
-    Algorithm as PcrAlgorithm, Selection as PcrSelection, SelectionList as PcrSelectionList,
-};
 
 pub const TPM_ST_NO_SESSIONS: u16 = 0x8001;
 pub const TPM_ST_SESSIONS: u16 = 0x8002;
@@ -285,7 +282,7 @@ pub struct CreatePrimaryCommandParameters {
     pub in_sensitive: Tpm2bSensitiveCreate,
     pub in_public: Tpm2bPublic,
     pub outside_info: Tpm2bBytes,
-    pub creation_pcr: PcrSelectionList,
+    pub creation_pcr: pcr::SelectionList,
 }
 
 impl TpmMarshal for CreatePrimaryCommandParameters {
@@ -526,7 +523,7 @@ define_handle_struct!(QuoteCommandHandles { sign_handle });
 pub struct QuoteCommandParameters {
     pub qualifying_data: Tpm2bBytes,
     pub scheme: TpmtSigScheme,
-    pub pcr_selection: PcrSelectionList,
+    pub pcr_selection: pcr::SelectionList,
 }
 
 impl TpmMarshal for QuoteCommandParameters {
@@ -852,7 +849,7 @@ define_handle_struct!(PolicyPcrCommandHandles { session_handle });
 #[derive(Debug, Clone)]
 pub struct PolicyPcrCommandParameters {
     pub pcr_digest: Tpm2bBytes, // often empty
-    pub pcr_selection: PcrSelectionList,
+    pub pcr_selection: pcr::SelectionList,
 }
 
 impl TpmMarshal for PolicyPcrCommandParameters {
@@ -2869,7 +2866,7 @@ impl NvCertifyResponse {
 
 #[derive(Debug, Clone)]
 pub struct ParsedQuoteAttest {
-    pub pcr_selections: Vec<PcrSelection>,
+    pub pcr_selections: Vec<pcr::Selection>,
     pub pcr_digest: Vec<u8>,
     pub extra_data: Vec<u8>,
 }
@@ -2931,7 +2928,7 @@ pub fn parse_quote_attestation(attest_body: &[u8]) -> io::Result<ParsedQuoteAtte
     }
     c += 8;
     // TPMS_QUOTE_INFO
-    let pcr_sel_list = PcrSelectionList::unmarshal(attest_body, &mut c)?;
+    let pcr_sel_list = pcr::SelectionList::unmarshal(attest_body, &mut c)?;
     let pcr_digest = Tpm2bBytes::unmarshal(attest_body, &mut c)?;
     Ok(ParsedQuoteAttest {
         pcr_selections: pcr_sel_list.0,
@@ -3157,7 +3154,7 @@ pub mod command_prelude {
         NvReadResponse, NvReadResponseParameters, NvUndefineSpaceCommand,
         NvUndefineSpaceCommandHandles, NvUndefineSpaceCommandParameters, NvUndefineSpaceResponse,
         NvUndefineSpaceResponseParameters, NvWriteCommand, NvWriteCommandHandles,
-        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters, PcrSelectionList,
+        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters,
         PolicyGetDigestCommand, PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters,
         PolicyGetDigestResponse, PolicyGetDigestResponseParameters, PolicyPcrCommand,
         PolicyPcrCommandHandles, PolicyPcrCommandParameters, QuoteCommand, QuoteCommandHandles,

@@ -8,7 +8,8 @@
 
 use anyhow::{Context, Result, bail};
 use azure_tpm::event_log;
-use azure_tpm::types::{Hierarchy, NvPublic, PcrAlgorithm, TpmaNvBits};
+use azure_tpm::pcr;
+use azure_tpm::types::{Hierarchy, NvPublic, TpmaNvBits};
 use azure_tpm::{Tpm, TpmCommandExt};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -167,12 +168,12 @@ enum PcrAlg {
     Sha384,
 }
 
-impl From<PcrAlg> for PcrAlgorithm {
+impl From<PcrAlg> for pcr::Algorithm {
     fn from(a: PcrAlg) -> Self {
         match a {
-            PcrAlg::Sha1 => PcrAlgorithm::Sha1,
-            PcrAlg::Sha256 => PcrAlgorithm::Sha256,
-            PcrAlg::Sha384 => PcrAlgorithm::Sha384,
+            PcrAlg::Sha1 => pcr::Algorithm::Sha1,
+            PcrAlg::Sha256 => pcr::Algorithm::Sha256,
+            PcrAlg::Sha384 => pcr::Algorithm::Sha384,
         }
     }
 }
@@ -218,7 +219,7 @@ fn parse_hex_u32(s: &str) -> Result<u32, String> {
 // Subcommand implementations
 // ---------------------------------------------------------------------------
 
-fn cmd_pcr_read(tpm: &Tpm, pcrs: &[u32], alg: PcrAlgorithm) -> Result<()> {
+fn cmd_pcr_read(tpm: &Tpm, pcrs: &[u32], alg: pcr::Algorithm) -> Result<()> {
     let values = tpm
         .read_pcrs_for_alg(alg, pcrs)
         .context("TPM2_PCR_Read failed")?;
@@ -414,7 +415,7 @@ fn cmd_evict_control(tpm: &Tpm, persistent: u32, transient: u32) -> Result<()> {
     Ok(())
 }
 
-fn cmd_event_log(file: Option<PathBuf>, alg: PcrAlgorithm) -> Result<()> {
+fn cmd_event_log(file: Option<PathBuf>, alg: pcr::Algorithm) -> Result<()> {
     let (raw, source) =
         event_log::load_event_log(file.as_deref()).context("failed to load event log")?;
     println!("Event log: {} ({} bytes)", source.display(), raw.len());
@@ -431,7 +432,7 @@ fn cmd_event_log(file: Option<PathBuf>, alg: PcrAlgorithm) -> Result<()> {
                 spec.algorithms.len()
             );
             for a in &spec.algorithms {
-                let name = PcrAlgorithm::from_alg_id(a.algorithm_id)
+                let name = pcr::Algorithm::from_alg_id(a.algorithm_id)
                     .map(|p| p.to_string())
                     .unwrap_or_else(|| format!("0x{:04x}", a.algorithm_id));
                 println!("  Algorithm: {} (digest size: {})", name, a.digest_size);

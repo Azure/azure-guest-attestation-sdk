@@ -142,7 +142,8 @@ module and qualify short names, for example `pcr::Algorithm` and `pcr::Selection
 a `pcr::SelectionList`, and `wire::pcr::ReadResponse` decodes one response.
 `TpmCommandExt::read_pcrs_for_alg` handles partial reads and restores the
 caller's ordering, including duplicates. Other command families and shared
-marshaling traits remain in `types`, as do aliases such as `types::PcrAlgorithm`.
+marshaling traits remain in `types`. The SDK exposes both `tpm::pcr` and
+`tpm::wire` so its users can use the same paths without a direct TPM dependency.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`

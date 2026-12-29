@@ -90,13 +90,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   | Old name | New name |
   | --- | --- |
-  | `PcrReadCommand` | `ReadCommand` |
+  | `PcrReadCommand` | `ReadCommand` (`pcr_select` replaces `parameters.pcr_select`; no stored header or `handle_values()`) |
   | `PcrReadCommandHandles` | Removed; `ReadCommand::to_bytes()` frames the command without handles. |
   | `PcrReadCommandParameters` | Pass the selection list directly to `ReadCommand::new`. |
   | `PcrReadResponse` | `ReadResponse` |
   | `PcrReadResponseParameters` | `ReadResponseParameters` |
 
-  PCR selections and `TpmCommandExt` calls are unchanged. When releasing
+  Replace `types::{PcrAlgorithm, PcrSelection, PcrSelectionList}` with
+  `pcr::{Algorithm, Selection, SelectionList}` under `azure_tpm` or
+  `azure_guest_attestation_sdk::tpm`. `PcrSelectionList` is no longer in
+  `types::command_prelude`. Selection behavior and `TpmCommandExt` calls
+  are unchanged. When releasing
   the SDK, set its minimum `azure-tpm` dependency to the first version
   shipping `wire::pcr`.
 

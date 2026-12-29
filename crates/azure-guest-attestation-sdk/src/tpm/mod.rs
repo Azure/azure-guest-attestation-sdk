@@ -42,6 +42,7 @@ pub use azure_tpm::device;
 pub use azure_tpm::error;
 pub use azure_tpm::event_log;
 pub use azure_tpm::helpers;
+pub use azure_tpm::pcr;
 pub use azure_tpm::types;
 pub use azure_tpm::wire;
 
