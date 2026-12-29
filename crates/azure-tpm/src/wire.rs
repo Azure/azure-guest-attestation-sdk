@@ -5,5 +5,6 @@
 //!
 //! For operations on a device, use [`crate::TpmCommandExt`].
 
+pub mod attestation;
 pub mod pcr;
 pub mod session;

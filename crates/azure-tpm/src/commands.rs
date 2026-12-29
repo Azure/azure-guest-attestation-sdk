@@ -426,19 +426,19 @@ impl<T: RawTpm> TpmCommandExt for T {
             })?;
             pcr::SelectionList(vec![pcr::Selection::new(pcr::Algorithm::Sha256, bitmap)])
         };
-        let parameters = QuoteCommandParameters {
+        let parameters = wire::attestation::QuoteCommandParameters {
             qualifying_data: Tpm2bBytes(Vec::new()),
             scheme: TpmtSigScheme::Rsassa(ALG_SHA256),
             pcr_selection,
         };
-        let cmd_body = QuoteCommand::new(key_handle, parameters);
+        let cmd_body = wire::attestation::QuoteCommand::new(key_handle, parameters);
         let handles = cmd_body.handle_values();
         let cmd = build_command_pw_sessions(TpmCommandCode::Quote, &handles, &[&[]], |b| {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Quote)?;
-        let parsed = QuoteResponse::from_bytes(&resp)?;
+        let parsed = wire::attestation::QuoteResponse::from_bytes(&resp)?;
         let params = parsed.parameters;
         let signature = if let TpmtSignature::Rsassa { sig, .. } = params.signature {
             sig

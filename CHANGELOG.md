@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | Items | New module |
   | --- | --- |
   | `PolicyPcrCommand`, `PolicyPcrCommandHandles`, `PolicyPcrCommandParameters` | `wire::session` |
+  | `QuoteCommand*`, `QuoteResponse*`, `ParsedQuoteAttest`, `parse_quote_attestation` | `wire::attestation` |
 
   When releasing the SDK, set its minimum `azure-tpm` dependency to the
   first version shipping these modules.

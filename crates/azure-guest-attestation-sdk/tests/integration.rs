@@ -25,6 +25,7 @@ use azure_guest_attestation_sdk::client::{
 };
 use azure_guest_attestation_sdk::tpm::TpmCommandExt;
 use azure_guest_attestation_sdk::tpm::attestation;
+use azure_guest_attestation_sdk::tpm::wire::attestation::parse_quote_attestation;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -311,8 +312,7 @@ fn pcr_quote_parse_roundtrip() {
     assert!(!attest.is_empty());
     assert!(!sig.is_empty());
 
-    let parsed = azure_guest_attestation_sdk::tpm::types::parse_quote_attestation(&attest)
-        .expect("parse quote attestation");
+    let parsed = parse_quote_attestation(&attest).expect("parse quote attestation");
     assert!(!parsed.pcr_selections.is_empty());
     assert!(!parsed.pcr_digest.is_empty());
 }
