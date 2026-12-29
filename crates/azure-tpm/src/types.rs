@@ -3418,6 +3418,27 @@ mod tests {
     }
 
     #[test]
+    fn pcr_read_session_parameter_size() {
+        // Header, parameter size, then an update counter and two empty lists.
+        let mut response = [
+            0x80, 2, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let parsed = PcrReadResponse::from_bytes(&response).unwrap();
+        assert_eq!(parsed.parameters.update_counter, 42);
+
+        for (size, kind) in [
+            (11, io::ErrorKind::InvalidData),
+            (13, io::ErrorKind::UnexpectedEof),
+        ] {
+            response[13] = size;
+            assert_eq!(
+                PcrReadResponse::from_bytes(&response).unwrap_err().kind(),
+                kind
+            );
+        }
+    }
+
+    #[test]
     fn pcr_read_response_unmarshal() {
         // Build synthetic PCR_Read response body (after header): updateCounter, selections, digests
         let mut body = Vec::new();

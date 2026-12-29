@@ -1931,7 +1931,9 @@ mod validation_tests {
 
         impl RawTpm for PartialRead {
             fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
-                let (bitmap, digest) = match &command[command.len() - 3..] {
+                // TPM2_PCR_Read: no sessions, 20 bytes, one SHA-256 bank, three bitmap bytes.
+                let prefix = [0x80, 1, 0, 0, 0, 20, 0, 0, 1, 0x7e, 0, 0, 0, 1, 0, 0x0b, 3];
+                let (bitmap, digest) = match command.strip_prefix(&prefix).unwrap() {
                     [0x80, 1, 0] => ([0x80, 0, 0], 7),
                     [0, 1, 0] => ([0, 1, 0], 8),
                     other => panic!("unexpected PCR selection {other:?}"),
