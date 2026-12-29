@@ -68,6 +68,45 @@ let request = wire::pcr::ReadCommand::new(selection).to_bytes();
 
 `wire::pcr::ReadResponse::from_bytes` decodes a single response, which may
 contain only part of the selection. Use `read_pcrs_sha256` for the full read.
+
+For one typed request/response exchange, use `TpmCommandExt::execute`:
+
+```rust
+use azure_tpm::{pcr, wire, RawTpm, TpmCommandExt};
+
+fn read_once(tpm: &impl RawTpm) -> std::io::Result<wire::pcr::ReadResponse> {
+    let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
+    tpm.execute(&wire::pcr::ReadCommand::new(selection))
+}
+```
+
+`wire::Command` associates the command code and response type with a request.
+`execute` sends its bytes through `RawTpm`, checks the outer response once, then
+decodes the owned response. All supported commands use this path, including
+the request types still defined in `types`.
+`wire::frame::Response` checks the declared length and TPM success status, not
+response tags, session authentication or command-specific fields. Standalone
+`from_bytes` decoders keep their existing errors and length tolerance.
+
+Requests that use authorization store it directly as borrowed data:
+
+```rust
+use azure_tpm::{types, wire::frame, RawTpm, TpmCommandExt};
+
+fn unseal_once(tpm: &impl RawTpm, handle: u32, auth: &[u8]) -> std::io::Result<Vec<u8>> {
+    let passwords = [auth];
+    let command = types::UnsealCommand::new(handle)
+        .with_authorization(frame::Authorization::Passwords(&passwords));
+    Ok(tpm.execute(&command)?.parameters.out_data.0)
+}
+```
+
+Constructors omit authorization; even an empty password must be supplied
+explicitly with `Passwords(&[&[]])`. Use `Sessions(entries)` for existing
+sessions. The consuming builder returns the same request type, not an adapter,
+and does not own or manage the underlying TPM session. Keep borrowed password
+and session-entry arrays alive until execution finishes.
+
 `wire::session::PolicyPcrCommand`, `wire::attestation::QuoteCommand` and
 `wire::object::CreatePrimaryCommand` use the same selection type for different
 purposes. See the [migration table](../../CHANGELOG.md#unreleased) for old imports.

@@ -12,6 +12,7 @@ use crate::types::{
     Tpm2bAttest, Tpm2bBytes, TpmCommandCode, TpmCommandHeader, TpmMarshal, TpmResponseHeader,
     TpmUnmarshal, TpmtSigScheme, TpmtSignature,
 };
+use crate::wire::frame;
 use std::io;
 
 /// Handle area of `TPM2_Quote`.
@@ -49,28 +50,51 @@ impl TpmMarshal for QuoteCommandParameters {
 
 /// A `TPM2_Quote` command.
 #[derive(Debug, Clone)]
-pub struct QuoteCommand {
+pub struct QuoteCommand<'a> {
     /// Command header before framing.
     pub header: TpmCommandHeader,
     /// Signing key.
     pub handles: QuoteCommandHandles,
     /// Qualifying data, scheme and PCR selections.
     pub parameters: QuoteCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl QuoteCommand {
+impl<'a> QuoteCommand<'a> {
     /// Request a quote using the given signing key.
     pub fn new(sign_handle: u32, parameters: QuoteCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Quote),
+            header: TpmCommandHeader::no_sessions(<Self as super::Command>::CODE),
             handles: QuoteCommandHandles { sign_handle },
             parameters,
+            authorization: None,
         }
+    }
+
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = crate::types::TPM_ST_SESSIONS;
+        self
     }
 
     /// Handles in TPM wire order.
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl super::Command for QuoteCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::Quote;
+    type Response = QuoteResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        QuoteResponse::decode(response)
     }
 }
 
@@ -103,14 +127,25 @@ pub struct QuoteResponse {
 impl QuoteResponse {
     /// Decode a complete response, checking the TPM return code and session parameter size.
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "Quote returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
 
+    /// Decode quote fields from a length-checked, successful frame.
+    /// This does not authenticate sessions or verify the quote signature.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
         let mut param_start = cursor;
         let mut param_size = None;
         if header.has_sessions() {

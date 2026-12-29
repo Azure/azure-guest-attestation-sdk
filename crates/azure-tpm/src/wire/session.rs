@@ -8,6 +8,8 @@
 
 use crate::pcr;
 use crate::types::{Tpm2bBytes, TpmCommandCode, TpmCommandHeader, TpmMarshal};
+use crate::wire::frame;
+use std::io;
 
 /// Handle area of `TPM2_PolicyPCR`.
 #[derive(Debug, Clone)]
@@ -54,7 +56,7 @@ impl PolicyPcrCommand {
     /// Assert the given PCR policy without an authorization area.
     pub fn new(session_handle: u32, parameters: PolicyPcrCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PolicyPCR),
+            header: TpmCommandHeader::no_sessions(<Self as super::Command>::CODE),
             handles: PolicyPcrCommandHandles { session_handle },
             parameters,
         }
@@ -63,5 +65,19 @@ impl PolicyPcrCommand {
     /// Handles in TPM wire order.
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl super::Command for PolicyPcrCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::PolicyPCR;
+    type Response = ();
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(_response: frame::Response<'_>) -> io::Result<Self::Response> {
+        Ok(())
     }
 }

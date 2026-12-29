@@ -86,6 +86,19 @@ to decode a saved `TPM2_PCR_Read` response. For the attestation bytes returned b
 `tpm::attestation::get_pcr_quote`, use `tpm::wire::attestation::parse_quote_attestation`.
 This decodes the quote without verifying its signature.
 
+For one typed PCR_Read exchange, use
+`tpm.execute(&tpm::wire::pcr::ReadCommand::new(selection))`, where `selection`
+is a `tpm::pcr::SelectionList`. The result is a `tpm::wire::pcr::ReadResponse`.
+The shared `tpm::wire::Command` trait associates the code and response type
+with the request; all supported commands implement it. Requests that require
+authorization store it directly through
+`command.with_authorization(tpm::wire::frame::Authorization::Passwords(values))`
+or `Sessions(entries)`. Constructors omit authorization, and the borrowed
+authorization data must remain alive through execution. `execute` checks
+the outer response length and TPM status before decoding, but does not manage
+or authenticate sessions. `read_pcrs_sha256` still collects partial responses
+and preserves the caller's PCR ordering.
+
 ```rust
 use azure_guest_attestation_sdk::tpm::{Tpm, TpmCommandExt};
 use azure_guest_attestation_sdk::tpm::attestation::get_cvm_report;

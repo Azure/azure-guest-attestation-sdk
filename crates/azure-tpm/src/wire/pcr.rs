@@ -35,8 +35,20 @@ impl ReadCommand {
 
     /// Encode the complete command, which takes no handles or sessions.
     pub fn to_bytes(&self) -> Vec<u8> {
-        frame::Command::new(TpmCommandCode::PcrRead, &[], None)
-            .to_bytes(|buf| self.pcr_select.marshal(buf))
+        <Self as super::Command>::to_bytes(self)
+    }
+}
+
+impl super::Command for ReadCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::PcrRead;
+    type Response = ReadResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &[], None).to_bytes(|buf| self.pcr_select.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        ReadResponse::decode(response)
     }
 }
 
@@ -73,15 +85,38 @@ pub struct ReadResponse {
 impl ReadResponse {
     /// Decode a response including its header, rejecting TPM errors and
     /// inconsistent session parameter sizes.
+    ///
+    /// This standalone decoder retains its historical header errors and length
+    /// tolerance. Use [`crate::TpmCommandExt::execute`] for exact frame lengths
+    /// and structured TPM errors with command context.
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "PcrRead returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
 
+    /// Decode PCR fields from a length-checked, successful response frame.
+    ///
+    /// Session parameter sizes are checked, but session authentication is not
+    /// performed. A single response may contain only part of the selection.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "PCR_Read response too short",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
         let mut param_size = None;
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -160,6 +195,9 @@ mod tests {
         ];
         let parsed = ReadResponse::from_bytes(&response).unwrap();
         assert_eq!(parsed.parameters.update_counter, 42);
+        let checked = frame::Response::parse(&response, TpmCommandCode::PcrRead).unwrap();
+        let parsed = ReadResponse::decode(checked).unwrap();
+        assert_eq!(parsed.parameters.update_counter, 42);
 
         for (size, kind) in [
             (11, io::ErrorKind::InvalidData),
@@ -170,6 +208,8 @@ mod tests {
                 ReadResponse::from_bytes(&response).unwrap_err().kind(),
                 kind
             );
+            let checked = frame::Response::parse(&response, TpmCommandCode::PcrRead).unwrap();
+            assert_eq!(ReadResponse::decode(checked).unwrap_err().kind(), kind);
         }
     }
 

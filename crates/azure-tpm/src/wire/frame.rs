@@ -16,14 +16,20 @@
 //! ```
 
 use crate::error::TpmError;
-use crate::types::{TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS, TpmCommandCode, TpmMarshal};
+use crate::types::{
+    TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS, TpmCommandCode, TpmMarshal, TpmResponseHeader,
+    TpmUnmarshal,
+};
 use std::{fmt, io};
+
+const RESPONSE_HEADER_SIZE: usize = 10;
 
 /// Authorization area to encode after the command handles.
 ///
 /// `None` in [`Command::new`] omits the area entirely. `Some` always writes
 /// a sessions tag and authorization size, even if the supplied list is empty.
 /// This encoder does not validate which authorizations a command requires.
+#[derive(Clone, Copy)]
 pub enum Authorization<'a> {
     /// One password session per value, in authorization-handle order.
     ///
@@ -167,38 +173,91 @@ impl<'a> Command<'a> {
     }
 }
 
-/// Check the declared response length and return code, associating TPM errors
-/// with the command that produced them. Tags and command-specific payloads are
-/// left to the response decoder.
-pub(crate) fn check_response(resp: &[u8], command: TpmCommandCode) -> io::Result<()> {
-    if resp.len() < 10 {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "TPM response too short",
-        ));
+/// A successful TPM response with a complete header and exact declared length.
+///
+/// Tags, command-specific fields and session authentication are not validated
+/// by this frame. The body borrows the original response bytes.
+pub struct Response<'a> {
+    header: TpmResponseHeader,
+    bytes: &'a [u8],
+}
+
+impl<'a> Response<'a> {
+    /// Parse the outer response once, retaining its header and borrowed body.
+    ///
+    /// The command supplies context for TPM errors; responses do not echo a
+    /// command code. A nonzero return code becomes an [`io::Error`] containing
+    /// a downcastable [`TpmError`].
+    pub fn parse(bytes: &'a [u8], command: TpmCommandCode) -> io::Result<Self> {
+        let (header_bytes, _) = bytes
+            .split_at_checked(RESPONSE_HEADER_SIZE)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::UnexpectedEof, "TPM response too short")
+            })?;
+        let mut cursor = 0;
+        let header = TpmResponseHeader {
+            tag: u16::unmarshal(header_bytes, &mut cursor)?,
+            size: u32::unmarshal(header_bytes, &mut cursor)?,
+            return_code: u32::unmarshal(header_bytes, &mut cursor)?,
+        };
+        let declared = header.size as usize;
+        if declared != bytes.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "response length mismatch (declared {declared} actual {})",
+                    bytes.len()
+                ),
+            ));
+        }
+        if header.return_code != 0 {
+            return Err(io::Error::other(TpmError::from_response_code(
+                header.return_code,
+                command,
+            )));
+        }
+        Ok(Self { header, bytes })
     }
-    // Basic length check first so we don't decode nonsense
-    let declared = u32::from_be_bytes([resp[2], resp[3], resp[4], resp[5]]) as usize;
-    if declared != resp.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "response length mismatch (declared {declared} actual {})",
-                resp.len()
-            ),
-        ));
+
+    /// Borrow the original complete response, including its header.
+    pub fn as_bytes(&self) -> &'a [u8] {
+        self.bytes
     }
-    let rc = u32::from_be_bytes([resp[6], resp[7], resp[8], resp[9]]);
-    if rc != 0 {
-        return Err(io::Error::other(TpmError::from_response_code(rc, command)));
+
+    /// Return the parsed header and bytes after it, without copying.
+    ///
+    /// The body includes any response handles, parameters and authorization area.
+    pub fn into_parts(self) -> (TpmResponseHeader, &'a [u8]) {
+        (self.header, &self.bytes[RESPONSE_HEADER_SIZE..])
     }
-    Ok(())
+}
+
+impl fmt::Debug for Response<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Response")
+            .field("header", &self.header)
+            .field("body_len", &(self.bytes.len() - RESPONSE_HEADER_SIZE))
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::TpmCommandCode;
+
+    #[test]
+    fn response_retains_the_header_and_borrows_the_body() {
+        let bytes = [0x80, 2, 0, 0, 0, 12, 0, 0, 0, 0, 0xaa, 0xbb];
+        let response = Response::parse(&bytes, TpmCommandCode::PcrRead).unwrap();
+        assert!(!format!("{response:?}").contains("[170, 187]"));
+        let (header, body) = response.into_parts();
+        assert_eq!(header.tag, TPM_ST_SESSIONS);
+        assert_eq!(header.size, 12);
+        assert_eq!(header.return_code, 0);
+        assert_eq!(body, &[0xaa, 0xbb]);
+        assert!(std::ptr::eq(body, &bytes[10..]));
+    }
 
     #[test]
     fn no_authorization_has_no_authorization_area() {
@@ -457,38 +516,38 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // check_response tests
+    // Response parsing tests
     // -----------------------------------------------------------------------
 
     #[test]
-    fn check_response_success() {
+    fn response_success() {
         // Build a valid 10-byte response with rc=0
         let mut resp = Vec::new();
         resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
         resp.extend_from_slice(&10u32.to_be_bytes()); // size
         resp.extend_from_slice(&0u32.to_be_bytes()); // rc = 0
-        assert!(check_response(&resp, TpmCommandCode::PcrRead).is_ok());
+        assert!(Response::parse(&resp, TpmCommandCode::PcrRead).is_ok());
     }
 
     #[test]
-    fn check_response_too_short() {
+    fn response_too_short() {
         for size in 0..10 {
             let resp = vec![0u8; size];
-            let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+            let err = Response::parse(&resp, TpmCommandCode::PcrRead).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
             assert_eq!(err.to_string(), "TPM response too short");
         }
     }
 
     #[test]
-    fn check_response_length_mismatch() {
+    fn response_length_mismatch() {
         let mut resp = Vec::new();
         resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
         resp.extend_from_slice(&20u32.to_be_bytes());
         resp.extend_from_slice(&0u32.to_be_bytes());
         for declared in [9u32, 20] {
             resp[2..6].copy_from_slice(&declared.to_be_bytes());
-            let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+            let err = Response::parse(&resp, TpmCommandCode::PcrRead).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
             assert_eq!(
                 err.to_string(),
@@ -498,12 +557,12 @@ mod tests {
     }
 
     #[test]
-    fn check_response_nonzero_rc() {
+    fn response_nonzero_rc() {
         let mut resp = Vec::new();
         resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
         resp.extend_from_slice(&10u32.to_be_bytes());
         resp.extend_from_slice(&0x00000101u32.to_be_bytes()); // some error code
-        let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+        let err = Response::parse(&resp, TpmCommandCode::PcrRead).unwrap_err();
         // Should contain the decoded error
         let inner = err.get_ref().unwrap();
         let tpm_err = inner.downcast_ref::<TpmError>().unwrap();

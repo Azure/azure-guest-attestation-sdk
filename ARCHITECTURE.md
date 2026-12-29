@@ -147,6 +147,10 @@ module and qualify short names, for example `pcr::Algorithm` and `pcr::Selection
 `wire::pcr::ReadCommand` takes a `pcr::SelectionList`. Its `to_bytes()` method
 frames a single `TPM2_PCR_Read` without handles or sessions.
 `wire::pcr::ReadResponse` decodes one response.
+`ReadCommand` implements `wire::Command`, associating its command code with
+its owned `ReadResponse`. `TpmCommandExt::execute` encodes and transmits the
+request, parses the common response once, and invokes the command's decoder.
+The code is declared on the command, not repeated at the execution call site.
 `TpmCommandExt::read_pcrs_for_alg` handles partial reads and restores the
 caller's ordering, including duplicates.
 
@@ -154,8 +158,9 @@ Other commands use the same `pcr::SelectionList` but belong to the family
 whose operation they perform. `wire::session` updates a policy session,
 `wire::attestation` describes a quote, and `wire::object` describes primary
 object creation. Recording PCRs at creation does not restrict use of the key.
-Shared headers, command codes, marshaling traits and unmigrated commands stay
-in `types`. The SDK exposes both `tpm::pcr` and `tpm::wire` without requiring a
+Shared headers, command codes, marshaling traits and command families not yet
+moved into `wire` stay in `types`. They also implement `wire::Command`.
+The SDK exposes both `tpm::pcr` and `tpm::wire` without requiring a
 direct TPM dependency. Its `tpm::attestation` module is for Azure operations,
 not decoding TPM wire messages.
 
@@ -168,10 +173,27 @@ manage sessions. Existing-session entries retain empty nonces; this is not
 a general HMAC-session implementation. An explicitly empty authorization list
 still writes a sessions tag and a zero-length authorization area, unlike `None`.
 
-Command implementations use `wire::frame::check_response` to check response
-lengths and return codes before decoding their payloads. `error` owns response-code
-classification and construction of the `TpmError` embedded in `io::Error`.
-The existing error kinds, descriptions and downcast behavior are preserved.
+Request types that use authorization store a private
+`Option<frame::Authorization<'a>>`. Constructors leave it absent; the consuming
+`with_authorization` builder stores a borrowed password or session description
+on the same request type. It does not own the TPM session. Existing header
+fields are pre-framing metadata: the encoder derives the wire tag from the
+stored authorization and the command code from `wire::Command::CODE`.
+Requests encoded without authorization do not carry an unused authorization
+field. RSA and ECC primary creation have separate typed requests and share
+creation parameter encoding and response decoding.
+
+`wire::frame::Response` retains the parsed header and borrows the body after
+checking the exact declared length and TPM success status. Its fields are
+private, and its `Debug` output omits body bytes. Command-specific decoders
+interpret response handles, parameters and authorization areas; the common
+frame does not validate tags or authenticate sessions.
+All supported command paths use typed execution; only the generic executor
+calls `transmit_raw`. The old `check_response` helper is gone.
+`error` owns response-code classification and construction of the `TpmError`
+embedded in `io::Error`. Existing high-level errors are preserved.
+Standalone `from_bytes` decoders retain their historical errors and accepted
+lengths, sharing command-specific body decoding with the typed path.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`

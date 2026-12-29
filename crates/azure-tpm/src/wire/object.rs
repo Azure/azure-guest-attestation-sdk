@@ -3,15 +3,17 @@
 
 //! `TPM2_CreatePrimary` messages (TCG TPM 2.0 Library, Part 3: Commands).
 //!
-//! [`CreatePrimaryCommand`] takes an RSA public template. Both
+//! [`CreatePrimaryCommand`] takes an RSA public template;
+//! [`CreatePrimaryEccCommand`] takes an ECC template. Both
 //! [`crate::TpmCommandExt::create_primary`] and
 //! [`crate::TpmCommandExt::create_primary_ecc`] use [`CreatePrimaryResponse`].
 
 use crate::pcr;
 use crate::types::{
-    Hierarchy, Tpm2bBytes, Tpm2bPublic, Tpm2bSensitiveCreate, TpmCommandCode, TpmCommandHeader,
-    TpmMarshal, TpmResponseHeader, TpmUnmarshal,
+    Hierarchy, Tpm2bBytes, Tpm2bPublic, Tpm2bPublicEcc, Tpm2bSensitiveCreate, TpmCommandCode,
+    TpmCommandHeader, TpmMarshal, TpmResponseHeader, TpmUnmarshal,
 };
+use crate::wire::frame;
 use std::io;
 
 /// Handle area of `TPM2_CreatePrimary`.
@@ -30,18 +32,18 @@ impl CreatePrimaryCommandHandles {
 
 /// Inputs for primary object creation.
 #[derive(Debug, Clone)]
-pub struct CreatePrimaryCommandParameters {
+pub struct CreatePrimaryCommandParameters<P = Tpm2bPublic> {
     /// Authorization value and sensitive creation data.
     pub in_sensitive: Tpm2bSensitiveCreate,
-    /// RSA public template.
-    pub in_public: Tpm2bPublic,
+    /// Public template (RSA by default).
+    pub in_public: P,
     /// Caller data to include in the creation data.
     pub outside_info: Tpm2bBytes,
     /// PCRs recorded at creation, not an authorization policy.
     pub creation_pcr: pcr::SelectionList,
 }
 
-impl TpmMarshal for CreatePrimaryCommandParameters {
+impl<P: TpmMarshal> TpmMarshal for CreatePrimaryCommandParameters<P> {
     fn marshal(&self, buf: &mut Vec<u8>) {
         self.in_sensitive.marshal(buf);
         self.in_public.marshal(buf);
@@ -52,28 +54,124 @@ impl TpmMarshal for CreatePrimaryCommandParameters {
 
 /// A `TPM2_CreatePrimary` command with an RSA template.
 #[derive(Debug, Clone)]
-pub struct CreatePrimaryCommand {
+pub struct CreatePrimaryCommand<'a> {
     /// Command header before framing.
     pub header: TpmCommandHeader,
     /// Parent hierarchy.
     pub handles: CreatePrimaryCommandHandles,
     /// Template and creation inputs.
     pub parameters: CreatePrimaryCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl CreatePrimaryCommand {
+impl<'a> CreatePrimaryCommand<'a> {
     /// Request a primary object in the given hierarchy.
     pub fn new(hierarchy: Hierarchy, parameters: CreatePrimaryCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::CreatePrimary),
+            header: TpmCommandHeader::no_sessions(<Self as super::Command>::CODE),
             handles: CreatePrimaryCommandHandles { hierarchy },
             parameters,
+            authorization: None,
         }
+    }
+
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = crate::types::TPM_ST_SESSIONS;
+        self
     }
 
     /// Handles in TPM wire order.
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl super::Command for CreatePrimaryCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::CreatePrimary;
+    type Response = CreatePrimaryResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        tracing::trace!(target: "guest_attest", response = %crate::helpers::hex_fmt(response.as_bytes()), "Create Primary Response");
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "CreatePrimary short response",
+            ));
+        }
+        CreatePrimaryResponse::decode_body(header, body)
+    }
+}
+
+/// A `TPM2_CreatePrimary` command with an ECC template.
+///
+/// Debug output omits creation parameters, which can contain sensitive data.
+#[derive(Clone)]
+pub struct CreatePrimaryEccCommand<'a> {
+    /// Command header before framing.
+    pub header: TpmCommandHeader,
+    /// Parent hierarchy.
+    pub handles: CreatePrimaryCommandHandles,
+    /// Template and creation inputs.
+    pub parameters: CreatePrimaryCommandParameters<Tpm2bPublicEcc>,
+    authorization: Option<frame::Authorization<'a>>,
+}
+
+impl std::fmt::Debug for CreatePrimaryEccCommand<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatePrimaryEccCommand")
+            .field("header", &self.header)
+            .field("handles", &self.handles)
+            .field("authorization", &self.authorization)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> CreatePrimaryEccCommand<'a> {
+    /// Request an ECC primary object without an authorization area.
+    pub fn new(
+        hierarchy: Hierarchy,
+        parameters: CreatePrimaryCommandParameters<Tpm2bPublicEcc>,
+    ) -> Self {
+        Self {
+            header: TpmCommandHeader::no_sessions(<Self as super::Command>::CODE),
+            handles: CreatePrimaryCommandHandles { hierarchy },
+            parameters,
+            authorization: None,
+        }
+    }
+
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = crate::types::TPM_ST_SESSIONS;
+        self
+    }
+
+    /// Handles in TPM wire order.
+    pub fn handle_values(&self) -> [u32; 1] {
+        self.handles.to_array()
+    }
+}
+
+impl super::Command for CreatePrimaryEccCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::CreatePrimary;
+    type Response = CreatePrimaryResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        CreatePrimaryResponse::decode(response)
     }
 }
 
@@ -145,13 +243,25 @@ pub struct CreatePrimaryResponse {
 impl CreatePrimaryResponse {
     /// Decode a complete response, rejecting TPM errors and truncated fields.
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "CreatePrimary returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode creation fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
         if cursor + 4 > bytes.len() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

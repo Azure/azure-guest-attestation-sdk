@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Typed TPM execution via `TpmCommandExt::execute`, with `wire::Command`
+  associating a request's code and response type. All supported command paths
+  use typed execution, while `RawTpm` retains its byte-oriented contract.
+  `wire::frame::Response` retains a length-checked, successful response header
+  and borrowed body without implying session authentication.
+  RSA and ECC primary creation share parameter encoding through
+  `CreatePrimaryCommandParameters<P>` (RSA by default), with the new
+  `wire::object::CreatePrimaryEccCommand` for ECC templates.
+
 - `tpm::UserData` validates the 64-byte user-data limit, borrows input slices or
   takes ownership of vectors, and provides NV encoding and owned readback through
   `UserData::read_from_nv`. `into_owned` detaches borrowed data when needed.
@@ -82,6 +91,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `AttestOptions::user_data` and `PlatformAttestOptions::user_data`.
 
 ### Changed
+
+- **Breaking:** TPM request types that use authorization now borrow it directly
+  in a private field and carry a lifetime parameter. Use their constructors
+  instead of struct literals, then `.with_authorization(Authorization::Passwords(values))`
+  or `.with_authorization(Authorization::Sessions(entries))`.
+  Constructors omit authorization; pass an explicit empty password when needed.
+  High-level operations retain their existing authorization choices, wire bytes,
+  error contracts and session cleanup. Standalone `from_bytes` decoders keep
+  their prior behavior.
 
 - TPM command implementations now check response lengths and return codes in
   `wire::frame`, with response-code classification owned by `error`. Existing

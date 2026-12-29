@@ -32,6 +32,7 @@ use crate::device::RawTpm;
 use crate::helpers::hex_fmt;
 use crate::helpers::tpm_rc_from_io_error;
 use crate::types::command_prelude::*;
+use crate::wire::Command as _;
 use crate::wire::frame;
 use crate::{pcr, wire};
 use std::io;
@@ -70,6 +71,29 @@ pub struct LoadedObject {
 /// TPM command extension methods built on any RawTpm implementation.
 /// The extension only implements a subset of TPM commands required by CVM attestation.
 pub trait TpmCommandExt: RawTpm {
+    /// Execute one typed wire command and decode its associated response.
+    ///
+    /// Transport errors propagate unchanged. The outer response length and TPM
+    /// status are checked before command-specific decoding. This does not retry,
+    /// manage sessions or authenticate response authorization areas.
+    ///
+    /// ```
+    /// use azure_tpm::{pcr, wire, RawTpm, TpmCommandExt};
+    ///
+    /// fn read_once(tpm: &impl RawTpm) -> std::io::Result<wire::pcr::ReadResponse> {
+    ///     let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
+    ///     tpm.execute(&wire::pcr::ReadCommand::new(selection))
+    /// }
+    /// ```
+    fn execute<C: wire::Command>(&self, command: &C) -> io::Result<C::Response>
+    where
+        Self: Sized,
+    {
+        let bytes = self.transmit_raw(&command.to_bytes())?;
+        let response = frame::Response::parse(&bytes, C::CODE)?;
+        C::decode_response(response)
+    }
+
     /// Read the public area of a loaded object.
     fn read_public(&self, object_handle: u32) -> io::Result<Vec<u8>>;
     /// Check whether an NV index is defined, returning its public area if present.
@@ -173,19 +197,7 @@ pub trait TpmCommandExt: RawTpm {
 impl<T: RawTpm> TpmCommandExt for T {
     fn read_public(&self, object_handle: u32) -> io::Result<Vec<u8>> {
         let cmd_body = ReadPublicCommand::new(object_handle);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(TpmCommandCode::ReadPublic, &handles, None).to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::ReadPublic)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ReadPublic short response",
-            ));
-        }
-        let parsed = ReadPublicResponse::from_bytes(&resp)?;
+        let parsed = self.execute(&cmd_body)?;
         let mut out = Vec::new();
         parsed.parameters.out_public.marshal(&mut out);
 
@@ -259,19 +271,7 @@ impl<T: RawTpm> TpmCommandExt for T {
 
     fn nv_read_public(&self, nv_index: u32) -> io::Result<NvPublic> {
         let cmd_body = NvReadPublicCommand::new(nv_index);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(TpmCommandCode::NvReadPublic, &handles, None).to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::NvReadPublic)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "NvReadPublic short response",
-            ));
-        }
-        let parsed = NvReadPublicResponse::from_bytes(&resp)?;
+        let parsed = self.execute(&cmd_body)?;
 
         Ok(parsed.parameters.public)
     }
@@ -290,39 +290,16 @@ impl<T: RawTpm> TpmCommandExt for T {
             public_info: public,
         };
         let cmd_body = NvDefineSpaceCommand::new(Hierarchy::Owner.handle(), parameters);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::NvDefineSpace,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::NvDefineSpace)?;
-        let _ = NvDefineSpaceResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let _ = self.execute(&command)?;
 
         Ok(())
     }
 
     fn nv_undefine_space(&self, nv_index: u32) -> io::Result<()> {
         let cmd_body = NvUndefineSpaceCommand::new(Hierarchy::Owner.handle(), nv_index);
-        let handles = cmd_body.handle_values();
-        // Only authHandle (Owner) requires authorization, nvIndex does not
-        let cmd = frame::Command::new(
-            TpmCommandCode::NvUndefineSpace,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::NvUndefineSpace)?;
-        let _ = NvUndefineSpaceResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let _ = self.execute(&command)?;
 
         Ok(())
     }
@@ -340,28 +317,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             creation_pcr: pcr::SelectionList::from_pcrs(pcrs),
         };
         let cmd_body = wire::object::CreatePrimaryCommand::new(hierarchy, parameters);
-        let handle_values = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::CreatePrimary,
-            &handle_values,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::CreatePrimary)?;
-        tracing::trace!(target: "guest_attest", response = %hex_fmt(&resp), "Create Primary Response");
-
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "CreatePrimary short response",
-            ));
-        }
-        // Response layout: header (10) + handle (4) + paramSize (4) + parameters.
-        let parsed = wire::object::CreatePrimaryResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let parsed = self.execute(&command)?;
         let public_bytes = {
             // Re-marshal the returned out_public to return canonical TPM2B form
             let mut b = Vec::new();
@@ -404,26 +361,9 @@ impl<T: RawTpm> TpmCommandExt for T {
             in_public,
         };
         let cmd_body = LoadCommand::new(parent_handle, parameters);
-        let handles = cmd_body.handle_values();
         let session_auths: [&[u8]; 1] = [parent_auth];
-        let cmd = frame::Command::new(
-            TpmCommandCode::Load,
-            &handles,
-            Some(frame::Authorization::Passwords(&session_auths)),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::Load)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Load short response",
-            ));
-        }
-        let parsed = LoadResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&session_auths));
+        let parsed = self.execute(&command)?;
 
         Ok(LoadedObject {
             handle: parsed.handles.object_handle,
@@ -446,18 +386,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             pcr_selection,
         };
         let cmd_body = wire::attestation::QuoteCommand::new(key_handle, parameters);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::Quote,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::Quote)?;
-        let parsed = wire::attestation::QuoteResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let parsed = self.execute(&command)?;
         let params = parsed.parameters;
         let signature = if let TpmtSignature::Rsassa { sig, .. } = params.signature {
             sig
@@ -481,25 +411,9 @@ impl<T: RawTpm> TpmCommandExt for T {
             scheme: TpmtSigScheme::Null,
         };
         let cmd_body = CertifyCommand::new(object_handle, sign_handle, parameters);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::Certify,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[], &[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-        tracing::trace!(target: "guest_attest", object = format_args!("0x{object_handle:08x}"), sign = format_args!("0x{sign_handle:08x}"), cmd = %hex_fmt(&cmd), "Certify command (dual PW sessions)");
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::Certify)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Certify short response",
-            ));
-        }
-        let parsed = CertifyResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[], &[]]));
+        tracing::trace!(target: "guest_attest", object = format_args!("0x{object_handle:08x}"), sign = format_args!("0x{sign_handle:08x}"), cmd = %hex_fmt(&command.to_bytes()), "Certify command (dual PW sessions)");
+        let parsed = self.execute(&command)?;
         let params = parsed.parameters;
         let signature = if let TpmtSignature::Rsassa { sig, .. } = params.signature {
             sig
@@ -516,15 +430,7 @@ impl<T: RawTpm> TpmCommandExt for T {
     fn flush_context(&self, handle: u32) -> io::Result<()> {
         // FlushContext: single handle in handle area, no params
         let cmd_body = FlushContextCommand::new(handle);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(TpmCommandCode::FlushContext, &handles, None).to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::FlushContext)?;
-
-        Ok(())
+        self.execute(&cmd_body)
     }
 
     fn read_pcrs_for_alg(
@@ -541,15 +447,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         while !remaining.is_empty() {
             let selection = pcr::Selection::new(alg, remaining);
             let cmd = wire::pcr::ReadCommand::new(pcr::SelectionList(vec![selection]));
-            let resp = self.transmit_raw(&cmd.to_bytes())?;
-            frame::check_response(&resp, TpmCommandCode::PcrRead)?;
-            if resp.len() < 14 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "PCR_Read response too short",
-                ));
-            }
-            let parsed = wire::pcr::ReadResponse::from_bytes(&resp)?;
+            let parsed = self.execute(&cmd)?;
 
             let returned_indices: Vec<_> = parsed
                 .parameters
@@ -619,20 +517,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             transient_handle,
             persistent_handle,
         );
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::EvictControl,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-
-        frame::check_response(&resp, TpmCommandCode::EvictControl)?;
-        let _ = EvictControlResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let _ = self.execute(&command)?;
         Ok(())
     }
 
@@ -663,55 +549,26 @@ impl<T: RawTpm> TpmCommandExt for T {
             label: Vec::new(),
         };
 
-        let resp = if pcrs.is_empty() {
-            // Attempt simple password-session decrypt first
-            let cmd_body = RsaDecryptCommand::new(key_handle, base_parameters.clone());
-            let handles = cmd_body.handle_values();
-            let pw_cmd = frame::Command::new(
-                TpmCommandCode::RsaDecrypt,
-                &handles,
-                Some(frame::Authorization::Passwords(&[&[]])),
-            )
-            .to_bytes(|b| {
-                cmd_body.parameters.marshal(b);
-            });
-
-            self.transmit_raw(&pw_cmd)?
+        let parsed = if pcrs.is_empty() {
+            let command = RsaDecryptCommand::new(key_handle, base_parameters.clone())
+                .with_authorization(frame::Authorization::Passwords(&[&[]]));
+            self.execute(&command)?
         } else {
-            // Runtime policy session must be TPM_SE.Policy (0x01) to authorize RSA_Decrypt.
             let session_handle = self.start_auth_session(TPM_SE_POLICY, TpmAlgId::Sha256.into())?;
-
-            // Helper closure: flush the session best-effort regardless of outcome.
             let result = (|| {
                 self.policy_pcr(session_handle, pcrs)?;
-
-                let cmd_body = RsaDecryptCommand::new(key_handle, base_parameters.clone());
-                let handles = cmd_body.handle_values();
-                let dec_cmd = frame::Command::new(
-                    TpmCommandCode::RsaDecrypt,
-                    &handles,
-                    Some(frame::Authorization::Sessions(&[frame::SessionEntry {
-                        handle: session_handle,
-                        auth: &[],
-                        attrs: 0,
-                    }])),
-                )
-                .to_bytes(|b| {
-                    cmd_body.parameters.marshal(b);
-                });
-
-                self.transmit_raw(&dec_cmd)
+                let sessions = [frame::SessionEntry {
+                    handle: session_handle,
+                    auth: &[],
+                    attrs: 0,
+                }];
+                let command = RsaDecryptCommand::new(key_handle, base_parameters.clone())
+                    .with_authorization(frame::Authorization::Sessions(&sessions));
+                self.execute(&command)
             })();
-
-            // Always flush policy session, even on error
             let _ = self.flush_context(session_handle);
-
             result?
         };
-
-        frame::check_response(&resp, TpmCommandCode::RsaDecrypt)?;
-
-        let parsed = RsaDecryptResponse::from_bytes(&resp)?;
 
         Ok(parsed.parameters.out_data.0)
     }
@@ -723,20 +580,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         let result = (|| {
             self.policy_pcr(session_handle, pcrs)?;
             let pgd_cmd = PolicyGetDigestCommand::new(session_handle);
-            let handles = pgd_cmd.handle_values();
-            let pgd = frame::Command::new(TpmCommandCode::PolicyGetDigest, &handles, None)
-                .to_bytes(|b| {
-                    pgd_cmd.parameters.marshal(b);
-                });
-            let pgd_resp = self.transmit_raw(&pgd)?;
-            frame::check_response(&pgd_resp, TpmCommandCode::PolicyGetDigest)?;
-            if pgd_resp.len() < 14 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "PolicyGetDigest short response",
-                ));
-            }
-            let digest_resp = PolicyGetDigestResponse::from_bytes(&pgd_resp)?;
+            let digest_resp = self.execute(&pgd_cmd)?;
             Ok(digest_resp.parameters.policy_digest.0)
         })();
 
@@ -765,20 +609,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             Hierarchy::Null.handle(),
             parameters,
         );
-        let handles = cmd_body.handle_values();
-        let cmd =
-            frame::Command::new(TpmCommandCode::StartAuthSession, &handles, None).to_bytes(|b| {
-                cmd_body.parameters.marshal(b);
-            });
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::StartAuthSession)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "StartAuthSession short response",
-            ));
-        }
-        let parsed = StartAuthSessionResponse::from_bytes(&resp)?;
+        let parsed = self.execute(&cmd_body)?;
 
         Ok(parsed.handles.session_handle)
     }
@@ -795,38 +626,14 @@ impl<T: RawTpm> TpmCommandExt for T {
             pcr_selection: pcr::SelectionList::from_pcrs(pcrs),
         };
         let policy_cmd = wire::session::PolicyPcrCommand::new(session_handle, parameters);
-        let handles = policy_cmd.handle_values();
-        let buf = frame::Command::new(TpmCommandCode::PolicyPCR, &handles, None).to_bytes(|b| {
-            policy_cmd.parameters.marshal(b);
-        });
-        let resp = self.transmit_raw(&buf)?;
-        frame::check_response(&resp, TpmCommandCode::PolicyPCR)?;
-
-        Ok(())
+        self.execute(&policy_cmd)
     }
 
     fn unseal(&self, item_handle: u32, auth_value: &[u8]) -> io::Result<Vec<u8>> {
         let cmd_body = UnsealCommand::new(item_handle);
-        let handles = cmd_body.handle_values();
         let session_auths: [&[u8]; 1] = [auth_value];
-        let cmd = frame::Command::new(
-            TpmCommandCode::Unseal,
-            &handles,
-            Some(frame::Authorization::Passwords(&session_auths)),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::Unseal)?;
-        if resp.len() < 14 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Unseal short response",
-            ));
-        }
-        let parsed = UnsealResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&session_auths));
+        let parsed = self.execute(&command)?;
 
         Ok(parsed.parameters.out_data.0)
     }
@@ -836,23 +643,15 @@ impl<T: RawTpm> TpmCommandExt for T {
         hierarchy: Hierarchy,
         public_template: Tpm2bPublicEcc,
     ) -> io::Result<CreatedPrimary> {
-        let handles = [hierarchy.handle()];
-        let cmd = frame::Command::new(
-            TpmCommandCode::CreatePrimary,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            empty_sensitive_create().marshal(b);
-            public_template.marshal(b);
-            Tpm2bBytes(Vec::new()).marshal(b); // outsideInfo
-            pcr::SelectionList::from_pcrs(&[]).marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::CreatePrimary)?;
-
-        let parsed = wire::object::CreatePrimaryResponse::from_bytes(&resp)?;
+        let parameters = wire::object::CreatePrimaryCommandParameters {
+            in_sensitive: empty_sensitive_create(),
+            in_public: public_template,
+            outside_info: Tpm2bBytes(Vec::new()),
+            creation_pcr: pcr::SelectionList::from_pcrs(&[]),
+        };
+        let command = wire::object::CreatePrimaryEccCommand::new(hierarchy, parameters)
+            .with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let parsed = self.execute(&command)?;
         let public_bytes = {
             let mut b = Vec::new();
             parsed.parameters.out_public.marshal(&mut b);
@@ -871,20 +670,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             validation: TpmtTkHashcheck::null_ticket(),
         };
         let cmd_body = SignCommand::new(key_handle, parameters);
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::Sign,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::Sign)?;
-
-        let parsed = SignResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let parsed = self.execute(&command)?;
         Ok(parsed.parameters.signature)
     }
 
@@ -899,17 +686,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             signature: signature.clone(),
         };
         let cmd_body = VerifySignatureCommand::new(key_handle, parameters);
-        let handles = cmd_body.handle_values();
-        let cmd =
-            frame::Command::new(TpmCommandCode::VerifySignature, &handles, None).to_bytes(|b| {
-                cmd_body.parameters.marshal(b);
-            });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::VerifySignature)?;
-
-        // If we get here without error, the signature is valid
-        let _ = VerifySignatureResponse::from_bytes(&resp)?;
+        let _ = self.execute(&cmd_body)?;
         Ok(())
     }
 
@@ -929,19 +706,8 @@ impl<T: RawTpm> TpmCommandExt for T {
 
         // Use Owner hierarchy as auth handle (matches Python tpm2-pytss: ESYS_TR.OWNER)
         let cmd_body = NvExtendCommand::new(Hierarchy::Owner.handle(), nv_index, data.to_vec());
-        let handles = cmd_body.handle_values();
-        let cmd = frame::Command::new(
-            TpmCommandCode::NvExtend,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::NvExtend)?;
-        let _ = NvExtendResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+        let _ = self.execute(&command)?;
 
         Ok(())
     }
@@ -973,20 +739,8 @@ impl<T: RawTpm> TpmCommandExt for T {
             size,
             offset,
         );
-        let handles = cmd_body.handle_values();
-        // Two sessions: password auth for signing key, password auth for NV index
-        let cmd = frame::Command::new(
-            TpmCommandCode::NvCertify,
-            &handles,
-            Some(frame::Authorization::Passwords(&[&[], &[]])),
-        )
-        .to_bytes(|b| {
-            cmd_body.parameters.marshal(b);
-        });
-
-        let resp = self.transmit_raw(&cmd)?;
-        frame::check_response(&resp, TpmCommandCode::NvCertify)?;
-        let parsed = NvCertifyResponse::from_bytes(&resp)?;
+        let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[], &[]]));
+        let parsed = self.execute(&command)?;
 
         // Marshal the full TPMT_SIGNATURE structure (not just raw sig bytes)
         // This matches what Python tpm2-pytss returns with signature.marshal()
@@ -1011,17 +765,8 @@ pub fn build_pcr_bitmap(pcrs: &[u32]) -> io::Result<[u8; 3]> {
 fn nv_read_chunk(tpm: &impl RawTpm, nv_index: u32, size: u16, offset: u16) -> io::Result<Vec<u8>> {
     let parameters = NvReadCommandParameters { size, offset };
     let cmd_body = NvReadCommand::new(Hierarchy::Owner.handle(), nv_index, parameters);
-    let handles = cmd_body.handle_values();
-    let cmd = frame::Command::new(
-        TpmCommandCode::NvRead,
-        &handles,
-        Some(frame::Authorization::Passwords(&[&[]])),
-    )
-    .to_bytes(|b| cmd_body.parameters.marshal(b));
-    let resp = tpm.transmit_raw(&cmd)?;
-    frame::check_response(&resp, TpmCommandCode::NvRead)?;
-    // NvRead response: header (10) + paramSize (4) + NV buffer. Unmarshal expects paramSize first, so start at 10.
-    let parsed = NvReadResponse::from_bytes(&resp)?;
+    let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+    let parsed = tpm.execute(&command)?;
     Ok(parsed.parameters.data)
 }
 
@@ -1037,16 +782,8 @@ fn nv_write_chunk(tpm: &impl RawTpm, nv_index: u32, chunk: &[u8], offset: u16) -
         offset,
     };
     let cmd_body = NvWriteCommand::new(Hierarchy::Owner.handle(), nv_index, parameters);
-    let handles = cmd_body.handle_values();
-    let cmd = frame::Command::new(
-        TpmCommandCode::NvWrite,
-        &handles,
-        Some(frame::Authorization::Passwords(&[&[]])),
-    )
-    .to_bytes(|b| cmd_body.parameters.marshal(b));
-    let resp = tpm.transmit_raw(&cmd)?;
-    frame::check_response(&resp, TpmCommandCode::NvWrite)?;
-    let _ = NvWriteResponse::from_bytes(&resp)?;
+    let command = cmd_body.with_authorization(frame::Authorization::Passwords(&[&[]]));
+    let _ = tpm.execute(&command)?;
 
     Ok(())
 }
@@ -1986,6 +1723,125 @@ mod validation_tests {
     }
 
     #[test]
+    fn authorized_commands_preserve_passwords_and_handle_order() {
+        let err = ExpectedRequest("80020000001d0000015e810000030000000b400000090000000002abcd")
+            .unseal(0x8100_0003, &[0xab, 0xcd])
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+
+        let err = ExpectedRequest(concat!(
+            "80020000002c00000148800000008000000100000012",
+            "40000009000000000040000009000000000000000010"
+        ))
+        .certify_with_key(0x8000_0000, 0x8000_0001)
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+
+        let public = NvPublic {
+            nv_index: 0x0150_0001,
+            name_alg: ALG_SHA256,
+            attributes: 0,
+            auth_policy: Vec::new(),
+            data_size: 1,
+        };
+        let err = ExpectedRequest(concat!(
+            "80020000002f0000012a4000000100000009400000090000000000",
+            "0002aabb000e01500001000b0000000000000001"
+        ))
+        .nv_define_space(public, &[0xaa, 0xbb])
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn commands_store_optional_borrowed_authorization() {
+        use wire::Command as _;
+
+        let command = UnsealCommand::new(0x8100_0003);
+        assert_eq!(
+            hex::encode(command.to_bytes()),
+            "80010000000e0000015e81000003"
+        );
+
+        let passwords: &[&[u8]] = &[&[0xab, 0xcd]];
+        let command = command.with_authorization(frame::Authorization::Passwords(passwords));
+        assert_eq!(
+            hex::encode(command.clone().to_bytes()),
+            "80020000001d0000015e810000030000000b400000090000000002abcd"
+        );
+        assert!(!format!("{command:?}").contains("[171, 205]"));
+
+        let sessions = [frame::SessionEntry {
+            handle: 0x0300_0001,
+            auth: &[0xab, 0xcd],
+            attrs: 0x21,
+        }];
+        let command = UnsealCommand::new(0x8100_0003)
+            .with_authorization(frame::Authorization::Sessions(&sessions));
+        assert_eq!(
+            hex::encode(command.to_bytes()),
+            "80020000001d0000015e810000030000000b030000010000210002abcd"
+        );
+
+        let command = UnsealCommand::new(0x8100_0003)
+            .with_authorization(frame::Authorization::Passwords(&[]));
+        assert_eq!(
+            hex::encode(command.to_bytes()),
+            "8002000000120000015e8100000300000000"
+        );
+    }
+
+    #[test]
+    fn ecc_request_debug_redacts_sensitive_creation_and_authorization() {
+        let parameters = wire::object::CreatePrimaryCommandParameters {
+            in_sensitive: crate::types::Tpm2b::new(crate::types::TpmsSensitiveCreate {
+                user_auth: Tpm2bBytes(vec![0x11, 0x22]),
+                data: Tpm2bBytes(vec![0xdd, 0xee]),
+            }),
+            in_public: ecc_unrestricted_signing_public(),
+            outside_info: Tpm2bBytes(Vec::new()),
+            creation_pcr: pcr::SelectionList::from_pcrs(&[]),
+        };
+        let passwords: &[&[u8]] = &[&[0xab, 0xcd]];
+        let command = wire::object::CreatePrimaryEccCommand::new(Hierarchy::Owner, parameters)
+            .with_authorization(frame::Authorization::Passwords(passwords));
+        let debug = format!("{command:?}");
+        for secret in ["[17, 34]", "[221, 238]", "[171, 205]"] {
+            assert!(!debug.contains(secret), "{debug}");
+        }
+    }
+
+    #[test]
+    fn response_handle_and_session_errors_keep_command_context() {
+        struct Reply<'a>(&'a [u8]);
+
+        impl RawTpm for Reply<'_> {
+            fn transmit_raw(&self, _command: &[u8]) -> io::Result<Vec<u8>> {
+                Ok(self.0.to_vec())
+            }
+        }
+
+        for (bytes, message) in [
+            ("80010000000a00000000", "StartAuthSession short response"),
+            ("80010000000e0000000080000001", "u16"),
+            (
+                "800200000012000000008000000100000001",
+                "StartAuthSession response parameter size exceeds buffer",
+            ),
+            (
+                "8002000000140000000080000001000000010000",
+                "StartAuthSession response parameter size mismatch",
+            ),
+        ] {
+            let bytes = hex::decode(bytes).unwrap();
+            let err = Reply(&bytes)
+                .start_auth_session(TPM_SE_TRIAL, ALG_SHA256)
+                .unwrap_err();
+            assert_eq!(err.to_string(), message);
+        }
+    }
+
+    #[test]
     fn create_primary_encodes_rsa_and_ecc_creation_pcrs() {
         let rsa = ExpectedRequest(concat!(
             "8002000000450000013140000001",
@@ -2037,7 +1893,7 @@ mod validation_tests {
 
     #[test]
     fn read_pcrs_for_alg_empty_returns_empty() {
-        let tpm = PanicTpm;
+        let tpm: &dyn TpmCommandExt = &PanicTpm;
         let result = tpm
             .read_pcrs_for_alg(pcr::Algorithm::Sha256, &[])
             .expect("empty PCR list should succeed");
@@ -2063,6 +1919,72 @@ mod validation_tests {
                 "8001000000140000017e00000001000b03010000"
             );
             Ok(self.0.to_vec())
+        }
+    }
+
+    #[test]
+    fn execute_decodes_a_single_pcr_response() {
+        let mut bytes =
+            hex::decode("80010000003e000000000000000700000001000b03010000000000010020").unwrap();
+        bytes.extend_from_slice(&[0xaa; 32]);
+        let command = wire::pcr::ReadCommand::new(pcr::SelectionList::from_pcrs(&[0]));
+        let response: wire::pcr::ReadResponse = FixedPcrResponse(&bytes).execute(&command).unwrap();
+        assert_eq!(response.parameters.update_counter, 7);
+        assert_eq!(
+            response.parameters.selections[0]
+                .indices()
+                .map(pcr::Index::get)
+                .collect::<Vec<_>>(),
+            vec![0]
+        );
+        assert_eq!(response.parameters.digests, vec![vec![0xaa; 32]]);
+
+        let err = ExpectedRequest("8001000000140000017e00000001000b03010000")
+            .execute(&command)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn execute_rejects_outer_errors_before_decoding() {
+        struct DecodeMustNotRun;
+
+        impl wire::Command for DecodeMustNotRun {
+            const CODE: TpmCommandCode = TpmCommandCode::Quote;
+            type Response = ();
+
+            fn to_bytes(&self) -> Vec<u8> {
+                frame::Command::new(Self::CODE, &[], None).to_bytes(|_| {})
+            }
+
+            fn decode_response(_response: frame::Response<'_>) -> io::Result<Self::Response> {
+                panic!("decoder must not run for invalid framing or TPM errors");
+            }
+        }
+
+        struct Reply<'a>(&'a [u8]);
+
+        impl RawTpm for Reply<'_> {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                assert_eq!(hex::encode(command), "80010000000a00000158");
+                Ok(self.0.to_vec())
+            }
+        }
+
+        for (bytes, kind) in [
+            ("", io::ErrorKind::UnexpectedEof),
+            ("80010000000b00000101", io::ErrorKind::InvalidData),
+            ("80010000000a00000101", io::ErrorKind::Other),
+        ] {
+            let bytes = hex::decode(bytes).unwrap();
+            let err = Reply(&bytes).execute(&DecodeMustNotRun).unwrap_err();
+            assert_eq!(err.kind(), kind);
+            if kind == io::ErrorKind::Other {
+                assert_eq!(
+                    err.to_string(),
+                    "TPM error 0x00000101 (command=Quote/0x00000158): FMT0 base=INITIALIZE(0x01)"
+                );
+            }
         }
     }
 
