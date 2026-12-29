@@ -516,12 +516,8 @@ impl<T: RawTpm> TpmCommandExt for T {
         // Loop issuing PCR_Read until all requested PCRs are returned or progress stalls.
         while !remaining.is_empty() {
             let selection = pcr::Selection::new(alg, remaining);
-            let cmd_body = wire::pcr::ReadCommand::new(pcr::SelectionList(vec![selection]));
-            let handles = cmd_body.handle_values();
-            let cmd = build_command_no_sessions(TpmCommandCode::PcrRead, &handles, |b| {
-                cmd_body.parameters.marshal(b);
-            });
-            let resp = self.transmit_raw(&cmd)?;
+            let cmd = wire::pcr::ReadCommand::new(pcr::SelectionList(vec![selection]));
+            let resp = self.transmit_raw(&cmd.to_bytes())?;
             parse_tpm_rc_with_cmd(&resp, TpmCommandCode::PcrRead)?;
             if resp.len() < 14 {
                 return Err(io::Error::new(

@@ -91,8 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | Old name | New name |
   | --- | --- |
   | `PcrReadCommand` | `ReadCommand` |
-  | `PcrReadCommandHandles` | `ReadCommandHandles` |
-  | `PcrReadCommandParameters` | `ReadCommandParameters` |
+  | `PcrReadCommandHandles` | Removed; `ReadCommand::to_bytes()` frames the command without handles. |
+  | `PcrReadCommandParameters` | Pass the selection list directly to `ReadCommand::new`. |
   | `PcrReadResponse` | `ReadResponse` |
   | `PcrReadResponseParameters` | `ReadResponseParameters` |
 

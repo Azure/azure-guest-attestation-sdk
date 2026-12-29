@@ -11,63 +11,33 @@
 //!
 //! let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
 //! let command = wire::pcr::ReadCommand::new(selection);
-//! assert!(command.handle_values().is_empty());
+//! // TPM2_PCR_Read without sessions, one SHA-256 bank, PCRs 0 and 7.
+//! assert_eq!(hex::encode(command.to_bytes()), "8001000000140000017e00000001000b03810000");
 //! ```
 
+use crate::helpers::build_command_no_sessions;
 use crate::pcr::{Selection, SelectionList};
-use crate::types::{
-    DigestList, TpmCommandCode, TpmCommandHeader, TpmMarshal, TpmResponseHeader, TpmUnmarshal,
-};
+use crate::types::{DigestList, TpmCommandCode, TpmMarshal, TpmResponseHeader, TpmUnmarshal};
 use std::io;
-
-/// Empty handle area: `TPM2_PCR_Read` takes no handles.
-#[derive(Debug, Clone)]
-pub struct ReadCommandHandles;
-
-impl ReadCommandHandles {
-    /// Return the handles in wire order.
-    pub fn to_array(&self) -> [u32; 0] {
-        []
-    }
-}
-
-/// Parameters of a `TPM2_PCR_Read` command.
-#[derive(Debug, Clone)]
-pub struct ReadCommandParameters {
-    /// Banks and PCRs requested by the caller.
-    pub pcr_select: SelectionList,
-}
-
-impl TpmMarshal for ReadCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.pcr_select.marshal(buf);
-    }
-}
 
 /// A single `TPM2_PCR_Read` command.
 #[derive(Debug, Clone)]
 pub struct ReadCommand {
-    /// Command header, with size filled in during framing.
-    pub header: TpmCommandHeader,
-    /// Empty handle area.
-    pub handles: ReadCommandHandles,
-    /// Requested PCR selections.
-    pub parameters: ReadCommandParameters,
+    /// Banks and PCRs requested by the caller.
+    pub pcr_select: SelectionList,
 }
 
 impl ReadCommand {
-    /// Build a command without authorization sessions.
+    /// Request the given PCR selections.
     pub fn new(pcr_select: SelectionList) -> Self {
-        Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PcrRead),
-            handles: ReadCommandHandles,
-            parameters: ReadCommandParameters { pcr_select },
-        }
+        Self { pcr_select }
     }
 
-    /// Return the empty handle area for command framing.
-    pub fn handle_values(&self) -> [u32; 0] {
-        self.handles.to_array()
+    /// Encode the complete command, which takes no handles or sessions.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        build_command_no_sessions(TpmCommandCode::PcrRead, &[], |buf| {
+            self.pcr_select.marshal(buf)
+        })
     }
 }
 
