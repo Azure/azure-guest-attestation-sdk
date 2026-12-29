@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- TPM command implementations now check response lengths and return codes in
+  `wire::frame`, with response-code classification owned by `error`. Existing
+  error kinds, descriptions and embedded `TpmError` values are unchanged.
+
 - **Breaking:** TPM command framing moved from `helpers` to `wire::frame`,
   under `azure_tpm` or `azure_guest_attestation_sdk::tpm`. Replace the three
   `build_command_*` functions with `Command::new(code, handles, authorization)`

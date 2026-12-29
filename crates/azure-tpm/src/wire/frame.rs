@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-//! TPM command framing, independent of parameters and device I/O.
+//! TPM command framing and response checks, independent of device I/O.
 //!
 //! Handles identify command operands; authorization is a separate wire area.
 //! For example, `TPM2_PolicyPCR` has a session handle as an operand but does
@@ -15,8 +15,9 @@
 //! assert_eq!(hex::encode(bytes), "80010000000e0000017381000003");
 //! ```
 
+use crate::error::TpmError;
 use crate::types::{TPM_RS_PW, TPM_ST_NO_SESSIONS, TPM_ST_SESSIONS, TpmCommandCode, TpmMarshal};
-use std::fmt;
+use std::{fmt, io};
 
 /// Authorization area to encode after the command handles.
 ///
@@ -164,6 +165,34 @@ impl<'a> Command<'a> {
         buf[2..6].copy_from_slice(&size.to_be_bytes());
         buf
     }
+}
+
+/// Check the declared response length and return code, associating TPM errors
+/// with the command that produced them. Tags and command-specific payloads are
+/// left to the response decoder.
+pub(crate) fn check_response(resp: &[u8], command: TpmCommandCode) -> io::Result<()> {
+    if resp.len() < 10 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "TPM response too short",
+        ));
+    }
+    // Basic length check first so we don't decode nonsense
+    let declared = u32::from_be_bytes([resp[2], resp[3], resp[4], resp[5]]) as usize;
+    if declared != resp.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "response length mismatch (declared {declared} actual {})",
+                resp.len()
+            ),
+        ));
+    }
+    let rc = u32::from_be_bytes([resp[6], resp[7], resp[8], resp[9]]);
+    if rc != 0 {
+        return Err(io::Error::other(TpmError::from_response_code(rc, command)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -425,5 +454,75 @@ mod tests {
         let auth_size = u16::from_be_bytes([cmd[25], cmd[26]]);
         assert_eq!(auth_size, 2);
         assert_eq!(&cmd[27..29], &[0xDE, 0xAD]);
+    }
+
+    // -----------------------------------------------------------------------
+    // check_response tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn check_response_success() {
+        // Build a valid 10-byte response with rc=0
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
+        resp.extend_from_slice(&10u32.to_be_bytes()); // size
+        resp.extend_from_slice(&0u32.to_be_bytes()); // rc = 0
+        assert!(check_response(&resp, TpmCommandCode::PcrRead).is_ok());
+    }
+
+    #[test]
+    fn check_response_too_short() {
+        for size in 0..10 {
+            let resp = vec![0u8; size];
+            let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+            assert_eq!(err.to_string(), "TPM response too short");
+        }
+    }
+
+    #[test]
+    fn check_response_length_mismatch() {
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
+        resp.extend_from_slice(&20u32.to_be_bytes());
+        resp.extend_from_slice(&0u32.to_be_bytes());
+        for declared in [9u32, 20] {
+            resp[2..6].copy_from_slice(&declared.to_be_bytes());
+            let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                err.to_string(),
+                format!("response length mismatch (declared {declared} actual 10)")
+            );
+        }
+    }
+
+    #[test]
+    fn check_response_nonzero_rc() {
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
+        resp.extend_from_slice(&10u32.to_be_bytes());
+        resp.extend_from_slice(&0x00000101u32.to_be_bytes()); // some error code
+        let err = check_response(&resp, TpmCommandCode::PcrRead).unwrap_err();
+        // Should contain the decoded error
+        let inner = err.get_ref().unwrap();
+        let tpm_err = inner.downcast_ref::<TpmError>().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        assert_eq!(tpm_err.tpm_rc_code(), Some(0x00000101));
+        match tpm_err {
+            TpmError::Tpm {
+                description,
+                command,
+                ..
+            } => {
+                assert_eq!(description, "FMT0 base=INITIALIZE(0x01)");
+                assert_eq!(*command, Some(TpmCommandCode::PcrRead));
+            }
+            other => panic!("expected embedded TPM error, got {other:?}"),
+        }
+        assert_eq!(
+            err.to_string(),
+            "TPM error 0x00000101 (command=PcrRead/0x0000017e): FMT0 base=INITIALIZE(0x01)"
+        );
     }
 }

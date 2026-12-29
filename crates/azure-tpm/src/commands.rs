@@ -30,7 +30,7 @@
 
 use crate::device::RawTpm;
 use crate::helpers::hex_fmt;
-use crate::helpers::{parse_tpm_rc_with_cmd, tpm_rc_from_io_error};
+use crate::helpers::tpm_rc_from_io_error;
 use crate::types::command_prelude::*;
 use crate::wire::frame;
 use crate::{pcr, wire};
@@ -178,7 +178,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::ReadPublic)?;
+        frame::check_response(&resp, TpmCommandCode::ReadPublic)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -264,7 +264,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvReadPublic)?;
+        frame::check_response(&resp, TpmCommandCode::NvReadPublic)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -301,7 +301,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvDefineSpace)?;
+        frame::check_response(&resp, TpmCommandCode::NvDefineSpace)?;
         let _ = NvDefineSpaceResponse::from_bytes(&resp)?;
 
         Ok(())
@@ -321,7 +321,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvUndefineSpace)?;
+        frame::check_response(&resp, TpmCommandCode::NvUndefineSpace)?;
         let _ = NvUndefineSpaceResponse::from_bytes(&resp)?;
 
         Ok(())
@@ -351,7 +351,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::CreatePrimary)?;
+        frame::check_response(&resp, TpmCommandCode::CreatePrimary)?;
         tracing::trace!(target: "guest_attest", response = %hex_fmt(&resp), "Create Primary Response");
 
         if resp.len() < 14 {
@@ -416,7 +416,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Load)?;
+        frame::check_response(&resp, TpmCommandCode::Load)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -456,7 +456,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Quote)?;
+        frame::check_response(&resp, TpmCommandCode::Quote)?;
         let parsed = wire::attestation::QuoteResponse::from_bytes(&resp)?;
         let params = parsed.parameters;
         let signature = if let TpmtSignature::Rsassa { sig, .. } = params.signature {
@@ -492,7 +492,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
         tracing::trace!(target: "guest_attest", object = format_args!("0x{object_handle:08x}"), sign = format_args!("0x{sign_handle:08x}"), cmd = %hex_fmt(&cmd), "Certify command (dual PW sessions)");
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Certify)?;
+        frame::check_response(&resp, TpmCommandCode::Certify)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -522,7 +522,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::FlushContext)?;
+        frame::check_response(&resp, TpmCommandCode::FlushContext)?;
 
         Ok(())
     }
@@ -542,7 +542,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             let selection = pcr::Selection::new(alg, remaining);
             let cmd = wire::pcr::ReadCommand::new(pcr::SelectionList(vec![selection]));
             let resp = self.transmit_raw(&cmd.to_bytes())?;
-            parse_tpm_rc_with_cmd(&resp, TpmCommandCode::PcrRead)?;
+            frame::check_response(&resp, TpmCommandCode::PcrRead)?;
             if resp.len() < 14 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -631,7 +631,7 @@ impl<T: RawTpm> TpmCommandExt for T {
 
         let resp = self.transmit_raw(&cmd)?;
 
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::EvictControl)?;
+        frame::check_response(&resp, TpmCommandCode::EvictControl)?;
         let _ = EvictControlResponse::from_bytes(&resp)?;
         Ok(())
     }
@@ -709,7 +709,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             result?
         };
 
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::RsaDecrypt)?;
+        frame::check_response(&resp, TpmCommandCode::RsaDecrypt)?;
 
         let parsed = RsaDecryptResponse::from_bytes(&resp)?;
 
@@ -729,7 +729,7 @@ impl<T: RawTpm> TpmCommandExt for T {
                     pgd_cmd.parameters.marshal(b);
                 });
             let pgd_resp = self.transmit_raw(&pgd)?;
-            parse_tpm_rc_with_cmd(&pgd_resp, TpmCommandCode::PolicyGetDigest)?;
+            frame::check_response(&pgd_resp, TpmCommandCode::PolicyGetDigest)?;
             if pgd_resp.len() < 14 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -771,7 +771,7 @@ impl<T: RawTpm> TpmCommandExt for T {
                 cmd_body.parameters.marshal(b);
             });
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::StartAuthSession)?;
+        frame::check_response(&resp, TpmCommandCode::StartAuthSession)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -800,7 +800,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             policy_cmd.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&buf)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::PolicyPCR)?;
+        frame::check_response(&resp, TpmCommandCode::PolicyPCR)?;
 
         Ok(())
     }
@@ -819,7 +819,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Unseal)?;
+        frame::check_response(&resp, TpmCommandCode::Unseal)?;
         if resp.len() < 14 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -850,7 +850,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::CreatePrimary)?;
+        frame::check_response(&resp, TpmCommandCode::CreatePrimary)?;
 
         let parsed = wire::object::CreatePrimaryResponse::from_bytes(&resp)?;
         let public_bytes = {
@@ -882,7 +882,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Sign)?;
+        frame::check_response(&resp, TpmCommandCode::Sign)?;
 
         let parsed = SignResponse::from_bytes(&resp)?;
         Ok(parsed.parameters.signature)
@@ -906,7 +906,7 @@ impl<T: RawTpm> TpmCommandExt for T {
             });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::VerifySignature)?;
+        frame::check_response(&resp, TpmCommandCode::VerifySignature)?;
 
         // If we get here without error, the signature is valid
         let _ = VerifySignatureResponse::from_bytes(&resp)?;
@@ -940,7 +940,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvExtend)?;
+        frame::check_response(&resp, TpmCommandCode::NvExtend)?;
         let _ = NvExtendResponse::from_bytes(&resp)?;
 
         Ok(())
@@ -985,7 +985,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         });
 
         let resp = self.transmit_raw(&cmd)?;
-        parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvCertify)?;
+        frame::check_response(&resp, TpmCommandCode::NvCertify)?;
         let parsed = NvCertifyResponse::from_bytes(&resp)?;
 
         // Marshal the full TPMT_SIGNATURE structure (not just raw sig bytes)
@@ -1019,7 +1019,7 @@ fn nv_read_chunk(tpm: &impl RawTpm, nv_index: u32, size: u16, offset: u16) -> io
     )
     .to_bytes(|b| cmd_body.parameters.marshal(b));
     let resp = tpm.transmit_raw(&cmd)?;
-    parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvRead)?;
+    frame::check_response(&resp, TpmCommandCode::NvRead)?;
     // NvRead response: header (10) + paramSize (4) + NV buffer. Unmarshal expects paramSize first, so start at 10.
     let parsed = NvReadResponse::from_bytes(&resp)?;
     Ok(parsed.parameters.data)
@@ -1045,7 +1045,7 @@ fn nv_write_chunk(tpm: &impl RawTpm, nv_index: u32, chunk: &[u8], offset: u16) -
     )
     .to_bytes(|b| cmd_body.parameters.marshal(b));
     let resp = tpm.transmit_raw(&cmd)?;
-    parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvWrite)?;
+    frame::check_response(&resp, TpmCommandCode::NvWrite)?;
     let _ = NvWriteResponse::from_bytes(&resp)?;
 
     Ok(())

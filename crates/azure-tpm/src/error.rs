@@ -118,6 +118,11 @@ impl From<TpmError> for io::Error {
 pub type TpmResult<T> = Result<T, TpmError>;
 
 impl TpmError {
+    /// Classify a raw TPM response code and retain its originating command.
+    pub(crate) fn from_response_code(rc: u32, command: TpmCommandCode) -> Self {
+        Self::tpm_rc(rc, decode_tpm_rc(rc), Some(command))
+    }
+
     /// Create a TPM response code error.
     pub(crate) fn tpm_rc(rc: u32, description: String, command: Option<TpmCommandCode>) -> Self {
         TpmError::Tpm {
@@ -158,9 +163,129 @@ impl TpmError {
     }
 }
 
+/// Decode a TPM2 response code into a human-readable classification. Based on
+/// TPM 2.0 Part 2 spec (response code structure). This is intentionally
+/// partial; unknown codes are still surfaced with structural hints.
+fn decode_tpm_rc(rc: u32) -> String {
+    // Quick special cases
+    if rc == 0 {
+        return "SUCCESS".to_string();
+    }
+
+    // Format bit (bit 7)
+    let is_format1 = (rc & 0x80) != 0; // TPM_RC_FMT1
+    // Parameter / session / handle indicator bits
+    let is_session = (rc & 0x800) != 0; // TPM_RC_S (bit 11)
+    let is_handle = (rc & 0x100) != 0; // TPM_RC_H (bit 8)
+    // If format1 and neither session nor handle bits set => parameter code
+    let is_parameter = is_format1 && !is_session && !is_handle;
+    let index = if is_format1 {
+        ((rc >> 8) & 0x7) as u8
+    } else {
+        0
+    };
+    let base = (rc & 0x3F) as u16; // lower 6 bits for FMT1, also useful subset for FMT0 mapping
+
+    // Vendor or warning codes (bit 10 for warnings in spec, we just surface)
+    let is_warning = (rc & 0x900) == 0x900; // simplistic detection (bit 11 clear? / combine) – best-effort
+
+    // Known Format 1 base codes (partial set) mapping
+    let fmt1_name = match base {
+        0x01 => "ASYMMETRIC",
+        0x02 => "ATTRIBUTES",
+        0x03 => "HASH",
+        0x04 => "VALUE",
+        0x05 => "HIERARCHY",
+        0x07 => "KEY_SIZE",
+        0x08 => "MGF",
+        0x09 => "MODE",
+        0x0A => "TYPE",
+        0x0B => "HANDLE",
+        0x0C => "KDF",
+        0x0D => "RANGE",
+        0x0E => "AUTH_FAIL",
+        0x0F => "NONCE",
+        0x10 => "PP",
+        0x12 => "SCHEME",
+        0x15 => "SIZE",
+        0x16 => "SYMMETRIC",
+        0x17 => "CURVE",
+        0x18 => "KEY",
+        _ => "UNKNOWN_FMT1_BASE",
+    };
+
+    // Selected Format 0 codes (subset focusing on NV + common)
+    let fmt0_name = match rc & 0x7F {
+        // mask to low 7 bits when format0
+        0x01 => "INITIALIZE",
+        0x03 => "SEQUENCE",
+        0x09 => "HMAC",
+        0x0B => "DISABLED",
+        0x12 => "COMMAND_SIZE",
+        0x14 => "COMMAND_CODE",
+        0x15 => "AUTH_SIZE",
+        0x16 => "AUTH_CONTEXT",
+        0x20 => "NV_RANGE",
+        0x22 => "NV_SIZE",
+        0x24 => "NV_LOCKED",
+        0x25 => "NV_AUTHORIZATION",
+        0x26 => "NV_UNINITIALIZED",
+        0x28 => "NV_SPACE",
+        0x2C => "NV_DEFINED",
+        _ => "UNKNOWN_FMT0_BASE",
+    };
+
+    if is_format1 {
+        let target = if is_parameter {
+            "PARAM"
+        } else if is_handle {
+            "HANDLE"
+        } else if is_session {
+            "SESSION"
+        } else {
+            "BASE"
+        };
+        return format!(
+            "FMT1 base={fmt1_name}({base:#04x}) target={target} index={index} warning={is_warning}"
+        );
+    }
+    // Format 0
+    format!("FMT0 base={fmt0_name}({:#04x})", rc & 0x7F)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_code_classification_is_preserved() {
+        for (rc, expected) in [
+            (0x101, "FMT0 base=INITIALIZE(0x01)"),
+            (
+                0x84,
+                "FMT1 base=VALUE(0x04) target=PARAM index=0 warning=false",
+            ),
+            (
+                0x18b,
+                "FMT1 base=HANDLE(0x0b) target=HANDLE index=1 warning=false",
+            ),
+            (0x7f, "FMT0 base=UNKNOWN_FMT0_BASE(0x7f)"),
+        ] {
+            let error = TpmError::from_response_code(rc, TpmCommandCode::PcrRead);
+            match error {
+                TpmError::Tpm {
+                    rc: actual,
+                    description,
+                    command,
+                } => {
+                    assert_eq!(actual, rc);
+                    assert_eq!(description, expected);
+                    assert_eq!(command, Some(TpmCommandCode::PcrRead));
+                }
+                other => panic!("expected TPM error, got {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn tpm_error_display_with_command() {

@@ -84,12 +84,13 @@ crates/azure-tpm/src/               # Platform-agnostic TPM 2.0 crate
 ├── wire.rs           # TPM command and response layouts by family
 ├── wire/
 │   ├── attestation.rs # TPM2_Quote messages and TPMS_ATTEST quote decoding
-│   ├── frame.rs       # Command header, handles and optional authorization
+│   ├── frame.rs       # Command framing and response length/status checks
 │   ├── object.rs      # TPM2_CreatePrimary messages
 │   ├── pcr.rs         # TPM2_PCR_Read messages
 │   └── session.rs     # TPM2_PolicyPCR messages
 ├── types.rs          # TPM 2.0 structures and marshaling
-├── helpers.rs        # Response-code interpretation and diagnostic formatting
+├── error.rs          # TPM errors and response-code classification
+├── helpers.rs        # Compatibility error extraction and diagnostic formatting
 └── event_log.rs      # TCG event log parsing
 
 crates/azure-guest-attestation-sdk/src/
@@ -166,6 +167,11 @@ total size. It does not transmit, validate authorization requirements or
 manage sessions. Existing-session entries retain empty nonces; this is not
 a general HMAC-session implementation. An explicitly empty authorization list
 still writes a sessions tag and a zero-length authorization area, unlike `None`.
+
+Command implementations use `wire::frame::check_response` to check response
+lengths and return codes before decoding their payloads. `error` owns response-code
+classification and construction of the `TpmError` embedded in `io::Error`.
+The existing error kinds, descriptions and downcast behavior are preserved.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`

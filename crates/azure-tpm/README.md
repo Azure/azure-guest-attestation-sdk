@@ -9,7 +9,8 @@ This crate provides a platform-agnostic TPM 2.0 interface including:
 - **PCRs** (`pcr`): PCR indices, banks and selections
 - **Wire messages** (`wire`): Command framing, PCR reads, session policies, quotes and primary object creation
 - **Types** (`types`): TPM 2.0 data structures and marshaling/unmarshaling
-- **Helpers** (`helpers`): Response-code interpretation and diagnostic formatting
+- **Errors** (`error`): TPM errors and response-code classification
+- **Helpers** (`helpers`): Compatibility error extraction and diagnostic formatting
 - **Event log** (`event_log`): TCG event log parsing
 
 ## Crypto backend
