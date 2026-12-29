@@ -83,6 +83,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** TPM command framing moved from `helpers` to `wire::frame`,
+  under `azure_tpm` or `azure_guest_attestation_sdk::tpm`. Replace the three
+  `build_command_*` functions with `Command::new(code, handles, authorization)`
+  followed by `.to_bytes(|buf| ...)`. Pass `None` instead of `build_command_no_sessions`,
+  `Some(Authorization::Passwords(values))` for password sessions, or
+  `Some(Authorization::Sessions(entries))` for existing sessions.
+  `SessionEntry` moved to `wire::frame` with unchanged fields. The
+  `build_header_*` and `finalize_size` functions were removed; `Command`
+  handles those steps internally. Wire bytes are unchanged, including
+  empty nonces and explicitly empty authorization lists. `Debug` redacts
+  password and authorization bytes.
+
 - **Breaking:** `TPM2_PCR_Read` wire types moved out of `azure_tpm::types`
   and `types::command_prelude` without aliases. Import them from
   `azure_tpm::wire::pcr` or `azure_guest_attestation_sdk::tpm::wire::pcr`.

@@ -15,9 +15,9 @@
 //! assert_eq!(hex::encode(command.to_bytes()), "8001000000140000017e00000001000b03810000");
 //! ```
 
-use crate::helpers::build_command_no_sessions;
 use crate::pcr::{Selection, SelectionList};
 use crate::types::{DigestList, TpmCommandCode, TpmMarshal, TpmResponseHeader, TpmUnmarshal};
+use crate::wire::frame;
 use std::io;
 
 /// A single `TPM2_PCR_Read` command.
@@ -35,9 +35,8 @@ impl ReadCommand {
 
     /// Encode the complete command, which takes no handles or sessions.
     pub fn to_bytes(&self) -> Vec<u8> {
-        build_command_no_sessions(TpmCommandCode::PcrRead, &[], |buf| {
-            self.pcr_select.marshal(buf)
-        })
+        frame::Command::new(TpmCommandCode::PcrRead, &[], None)
+            .to_bytes(|buf| self.pcr_select.marshal(buf))
     }
 }
 

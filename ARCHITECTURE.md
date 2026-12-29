@@ -84,11 +84,12 @@ crates/azure-tpm/src/               # Platform-agnostic TPM 2.0 crate
 ├── wire.rs           # TPM command and response layouts by family
 ├── wire/
 │   ├── attestation.rs # TPM2_Quote messages and TPMS_ATTEST quote decoding
+│   ├── frame.rs       # Command header, handles and optional authorization
 │   ├── object.rs      # TPM2_CreatePrimary messages
 │   ├── pcr.rs         # TPM2_PCR_Read messages
 │   └── session.rs     # TPM2_PolicyPCR messages
 ├── types.rs          # TPM 2.0 structures and marshaling
-├── helpers.rs        # Command buffer building utilities
+├── helpers.rs        # Response-code interpretation and diagnostic formatting
 └── event_log.rs      # TCG event log parsing
 
 crates/azure-guest-attestation-sdk/src/
@@ -156,6 +157,15 @@ Shared headers, command codes, marshaling traits and unmigrated commands stay
 in `types`. The SDK exposes both `tpm::pcr` and `tpm::wire` without requiring a
 direct TPM dependency. Its `tpm::attestation` module is for Azure operations,
 not decoding TPM wire messages.
+
+`wire::frame::Command` holds a command code and borrows operand handles and
+authorization data. `None` omits authorization; `Passwords` encodes one
+password session per value, and `Sessions` encodes existing session entries.
+The parameter closure appends to the frame, then `to_bytes()` fills in the
+total size. It does not transmit, validate authorization requirements or
+manage sessions. Existing-session entries retain empty nonces; this is not
+a general HMAC-session implementation. An explicitly empty authorization list
+still writes a sessions tag and a zero-length authorization area, unlike `None`.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`

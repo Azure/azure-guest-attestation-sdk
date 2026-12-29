@@ -13,7 +13,7 @@
 //! - **Types** ([`types`]): TPM 2.0 data structures and marshaling
 //! - **PCRs** ([`pcr`]): PCR bank algorithms and selections
 //! - **Wire messages** ([`wire`]): PCR reads, session policies, quotes and primary object creation
-//! - **Helpers** ([`helpers`]): Internal utilities for command building
+//! - **Helpers** ([`helpers`]): Response-code interpretation and diagnostic formatting
 //! - **Event log** ([`event_log`]): TCG event log parsing
 //!
 //! # Architecture
@@ -62,7 +62,7 @@ pub mod device;
 pub mod error;
 /// TCG event log parsing.
 pub mod event_log;
-/// Internal utilities for command building.
+/// Response-code interpretation and diagnostic formatting.
 pub mod helpers;
 pub mod pcr;
 /// TPM 2.0 data structures and marshaling.

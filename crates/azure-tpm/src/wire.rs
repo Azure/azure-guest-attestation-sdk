@@ -9,6 +9,7 @@
 //! [`crate::TpmCommandExt`].
 
 pub mod attestation;
+pub mod frame;
 pub mod object;
 pub mod pcr;
 pub mod session;

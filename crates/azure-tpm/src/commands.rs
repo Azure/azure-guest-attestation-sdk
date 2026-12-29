@@ -29,14 +29,10 @@
 //! ```
 
 use crate::device::RawTpm;
-use crate::helpers::SessionEntry;
-use crate::helpers::build_command_custom_sessions;
 use crate::helpers::hex_fmt;
-use crate::helpers::{
-    build_command_no_sessions, build_command_pw_sessions, parse_tpm_rc_with_cmd,
-    tpm_rc_from_io_error,
-};
+use crate::helpers::{parse_tpm_rc_with_cmd, tpm_rc_from_io_error};
 use crate::types::command_prelude::*;
+use crate::wire::frame;
 use crate::{pcr, wire};
 use std::io;
 
@@ -178,7 +174,7 @@ impl<T: RawTpm> TpmCommandExt for T {
     fn read_public(&self, object_handle: u32) -> io::Result<Vec<u8>> {
         let cmd_body = ReadPublicCommand::new(object_handle);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_no_sessions(TpmCommandCode::ReadPublic, &handles, |b| {
+        let cmd = frame::Command::new(TpmCommandCode::ReadPublic, &handles, None).to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
@@ -264,7 +260,7 @@ impl<T: RawTpm> TpmCommandExt for T {
     fn nv_read_public(&self, nv_index: u32) -> io::Result<NvPublic> {
         let cmd_body = NvReadPublicCommand::new(nv_index);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_no_sessions(TpmCommandCode::NvReadPublic, &handles, |b| {
+        let cmd = frame::Command::new(TpmCommandCode::NvReadPublic, &handles, None).to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
@@ -295,7 +291,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = NvDefineSpaceCommand::new(Hierarchy::Owner.handle(), parameters);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::NvDefineSpace, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::NvDefineSpace,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -310,10 +311,14 @@ impl<T: RawTpm> TpmCommandExt for T {
         let cmd_body = NvUndefineSpaceCommand::new(Hierarchy::Owner.handle(), nv_index);
         let handles = cmd_body.handle_values();
         // Only authHandle (Owner) requires authorization, nvIndex does not
-        let cmd =
-            build_command_pw_sessions(TpmCommandCode::NvUndefineSpace, &handles, &[&[]], |b| {
-                cmd_body.parameters.marshal(b);
-            });
+        let cmd = frame::Command::new(
+            TpmCommandCode::NvUndefineSpace,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
+            cmd_body.parameters.marshal(b);
+        });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvUndefineSpace)?;
@@ -336,10 +341,14 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = wire::object::CreatePrimaryCommand::new(hierarchy, parameters);
         let handle_values = cmd_body.handle_values();
-        let cmd =
-            build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handle_values, &[&[]], |b| {
-                cmd_body.parameters.marshal(b);
-            });
+        let cmd = frame::Command::new(
+            TpmCommandCode::CreatePrimary,
+            &handle_values,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
+            cmd_body.parameters.marshal(b);
+        });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::CreatePrimary)?;
@@ -397,7 +406,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         let cmd_body = LoadCommand::new(parent_handle, parameters);
         let handles = cmd_body.handle_values();
         let session_auths: [&[u8]; 1] = [parent_auth];
-        let cmd = build_command_pw_sessions(TpmCommandCode::Load, &handles, &session_auths, |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::Load,
+            &handles,
+            Some(frame::Authorization::Passwords(&session_auths)),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -433,7 +447,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = wire::attestation::QuoteCommand::new(key_handle, parameters);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::Quote, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::Quote,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&cmd)?;
@@ -463,7 +482,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = CertifyCommand::new(object_handle, sign_handle, parameters);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::Certify, &handles, &[&[], &[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::Certify,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[], &[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
         tracing::trace!(target: "guest_attest", object = format_args!("0x{object_handle:08x}"), sign = format_args!("0x{sign_handle:08x}"), cmd = %hex_fmt(&cmd), "Certify command (dual PW sessions)");
@@ -493,7 +517,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         // FlushContext: single handle in handle area, no params
         let cmd_body = FlushContextCommand::new(handle);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_no_sessions(TpmCommandCode::FlushContext, &handles, |b| {
+        let cmd = frame::Command::new(TpmCommandCode::FlushContext, &handles, None).to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -596,7 +620,12 @@ impl<T: RawTpm> TpmCommandExt for T {
             persistent_handle,
         );
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::EvictControl, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::EvictControl,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -638,10 +667,14 @@ impl<T: RawTpm> TpmCommandExt for T {
             // Attempt simple password-session decrypt first
             let cmd_body = RsaDecryptCommand::new(key_handle, base_parameters.clone());
             let handles = cmd_body.handle_values();
-            let pw_cmd =
-                build_command_pw_sessions(TpmCommandCode::RsaDecrypt, &handles, &[&[]], |b| {
-                    cmd_body.parameters.marshal(b);
-                });
+            let pw_cmd = frame::Command::new(
+                TpmCommandCode::RsaDecrypt,
+                &handles,
+                Some(frame::Authorization::Passwords(&[&[]])),
+            )
+            .to_bytes(|b| {
+                cmd_body.parameters.marshal(b);
+            });
 
             self.transmit_raw(&pw_cmd)?
         } else {
@@ -654,18 +687,18 @@ impl<T: RawTpm> TpmCommandExt for T {
 
                 let cmd_body = RsaDecryptCommand::new(key_handle, base_parameters.clone());
                 let handles = cmd_body.handle_values();
-                let dec_cmd = build_command_custom_sessions(
+                let dec_cmd = frame::Command::new(
                     TpmCommandCode::RsaDecrypt,
                     &handles,
-                    &[SessionEntry {
+                    Some(frame::Authorization::Sessions(&[frame::SessionEntry {
                         handle: session_handle,
                         auth: &[],
                         attrs: 0,
-                    }],
-                    |b| {
-                        cmd_body.parameters.marshal(b);
-                    },
-                );
+                    }])),
+                )
+                .to_bytes(|b| {
+                    cmd_body.parameters.marshal(b);
+                });
 
                 self.transmit_raw(&dec_cmd)
             })();
@@ -691,9 +724,10 @@ impl<T: RawTpm> TpmCommandExt for T {
             self.policy_pcr(session_handle, pcrs)?;
             let pgd_cmd = PolicyGetDigestCommand::new(session_handle);
             let handles = pgd_cmd.handle_values();
-            let pgd = build_command_no_sessions(TpmCommandCode::PolicyGetDigest, &handles, |b| {
-                pgd_cmd.parameters.marshal(b);
-            });
+            let pgd = frame::Command::new(TpmCommandCode::PolicyGetDigest, &handles, None)
+                .to_bytes(|b| {
+                    pgd_cmd.parameters.marshal(b);
+                });
             let pgd_resp = self.transmit_raw(&pgd)?;
             parse_tpm_rc_with_cmd(&pgd_resp, TpmCommandCode::PolicyGetDigest)?;
             if pgd_resp.len() < 14 {
@@ -732,9 +766,10 @@ impl<T: RawTpm> TpmCommandExt for T {
             parameters,
         );
         let handles = cmd_body.handle_values();
-        let cmd = build_command_no_sessions(TpmCommandCode::StartAuthSession, &handles, |b| {
-            cmd_body.parameters.marshal(b);
-        });
+        let cmd =
+            frame::Command::new(TpmCommandCode::StartAuthSession, &handles, None).to_bytes(|b| {
+                cmd_body.parameters.marshal(b);
+            });
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::StartAuthSession)?;
         if resp.len() < 14 {
@@ -761,7 +796,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let policy_cmd = wire::session::PolicyPcrCommand::new(session_handle, parameters);
         let handles = policy_cmd.handle_values();
-        let buf = build_command_no_sessions(TpmCommandCode::PolicyPCR, &handles, |b| {
+        let buf = frame::Command::new(TpmCommandCode::PolicyPCR, &handles, None).to_bytes(|b| {
             policy_cmd.parameters.marshal(b);
         });
         let resp = self.transmit_raw(&buf)?;
@@ -774,10 +809,14 @@ impl<T: RawTpm> TpmCommandExt for T {
         let cmd_body = UnsealCommand::new(item_handle);
         let handles = cmd_body.handle_values();
         let session_auths: [&[u8]; 1] = [auth_value];
-        let cmd =
-            build_command_pw_sessions(TpmCommandCode::Unseal, &handles, &session_auths, |b| {
-                cmd_body.parameters.marshal(b);
-            });
+        let cmd = frame::Command::new(
+            TpmCommandCode::Unseal,
+            &handles,
+            Some(frame::Authorization::Passwords(&session_auths)),
+        )
+        .to_bytes(|b| {
+            cmd_body.parameters.marshal(b);
+        });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::Unseal)?;
@@ -798,7 +837,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         public_template: Tpm2bPublicEcc,
     ) -> io::Result<CreatedPrimary> {
         let handles = [hierarchy.handle()];
-        let cmd = build_command_pw_sessions(TpmCommandCode::CreatePrimary, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::CreatePrimary,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             empty_sensitive_create().marshal(b);
             public_template.marshal(b);
             Tpm2bBytes(Vec::new()).marshal(b); // outsideInfo
@@ -828,7 +872,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = SignCommand::new(key_handle, parameters);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::Sign, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::Sign,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -851,9 +900,10 @@ impl<T: RawTpm> TpmCommandExt for T {
         };
         let cmd_body = VerifySignatureCommand::new(key_handle, parameters);
         let handles = cmd_body.handle_values();
-        let cmd = build_command_no_sessions(TpmCommandCode::VerifySignature, &handles, |b| {
-            cmd_body.parameters.marshal(b);
-        });
+        let cmd =
+            frame::Command::new(TpmCommandCode::VerifySignature, &handles, None).to_bytes(|b| {
+                cmd_body.parameters.marshal(b);
+            });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::VerifySignature)?;
@@ -880,7 +930,12 @@ impl<T: RawTpm> TpmCommandExt for T {
         // Use Owner hierarchy as auth handle (matches Python tpm2-pytss: ESYS_TR.OWNER)
         let cmd_body = NvExtendCommand::new(Hierarchy::Owner.handle(), nv_index, data.to_vec());
         let handles = cmd_body.handle_values();
-        let cmd = build_command_pw_sessions(TpmCommandCode::NvExtend, &handles, &[&[]], |b| {
+        let cmd = frame::Command::new(
+            TpmCommandCode::NvExtend,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[]])),
+        )
+        .to_bytes(|b| {
             cmd_body.parameters.marshal(b);
         });
 
@@ -920,10 +975,14 @@ impl<T: RawTpm> TpmCommandExt for T {
         );
         let handles = cmd_body.handle_values();
         // Two sessions: password auth for signing key, password auth for NV index
-        let cmd =
-            build_command_pw_sessions(TpmCommandCode::NvCertify, &handles, &[&[], &[]], |b| {
-                cmd_body.parameters.marshal(b);
-            });
+        let cmd = frame::Command::new(
+            TpmCommandCode::NvCertify,
+            &handles,
+            Some(frame::Authorization::Passwords(&[&[], &[]])),
+        )
+        .to_bytes(|b| {
+            cmd_body.parameters.marshal(b);
+        });
 
         let resp = self.transmit_raw(&cmd)?;
         parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvCertify)?;
@@ -953,9 +1012,12 @@ fn nv_read_chunk(tpm: &impl RawTpm, nv_index: u32, size: u16, offset: u16) -> io
     let parameters = NvReadCommandParameters { size, offset };
     let cmd_body = NvReadCommand::new(Hierarchy::Owner.handle(), nv_index, parameters);
     let handles = cmd_body.handle_values();
-    let cmd = build_command_pw_sessions(TpmCommandCode::NvRead, &handles, &[&[]], |b| {
-        cmd_body.parameters.marshal(b)
-    });
+    let cmd = frame::Command::new(
+        TpmCommandCode::NvRead,
+        &handles,
+        Some(frame::Authorization::Passwords(&[&[]])),
+    )
+    .to_bytes(|b| cmd_body.parameters.marshal(b));
     let resp = tpm.transmit_raw(&cmd)?;
     parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvRead)?;
     // NvRead response: header (10) + paramSize (4) + NV buffer. Unmarshal expects paramSize first, so start at 10.
@@ -976,9 +1038,12 @@ fn nv_write_chunk(tpm: &impl RawTpm, nv_index: u32, chunk: &[u8], offset: u16) -
     };
     let cmd_body = NvWriteCommand::new(Hierarchy::Owner.handle(), nv_index, parameters);
     let handles = cmd_body.handle_values();
-    let cmd = build_command_pw_sessions(TpmCommandCode::NvWrite, &handles, &[&[]], |b| {
-        cmd_body.parameters.marshal(b)
-    });
+    let cmd = frame::Command::new(
+        TpmCommandCode::NvWrite,
+        &handles,
+        Some(frame::Authorization::Passwords(&[&[]])),
+    )
+    .to_bytes(|b| cmd_body.parameters.marshal(b));
     let resp = tpm.transmit_raw(&cmd)?;
     parse_tpm_rc_with_cmd(&resp, TpmCommandCode::NvWrite)?;
     let _ = NvWriteResponse::from_bytes(&resp)?;

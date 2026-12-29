@@ -7,9 +7,9 @@ This crate provides a platform-agnostic TPM 2.0 interface including:
 - **Device access** (`device`): Platform-agnostic TPM device communication (Linux `/dev/tpmrm0`, Windows TBS, in-process reference TPM)
 - **Commands** (`commands`): High-level TPM command implementations via `TpmCommandExt`
 - **PCRs** (`pcr`): PCR indices, banks and selections
-- **Wire messages** (`wire`): PCR reads, session policies, quotes and primary object creation
+- **Wire messages** (`wire`): Command framing, PCR reads, session policies, quotes and primary object creation
 - **Types** (`types`): TPM 2.0 data structures and marshaling/unmarshaling
-- **Helpers** (`helpers`): Internal utilities for command building
+- **Helpers** (`helpers`): Response-code interpretation and diagnostic formatting
 - **Event log** (`event_log`): TCG event log parsing
 
 ## Crypto backend
@@ -70,6 +70,22 @@ contain only part of the selection. Use `read_pcrs_sha256` for the full read.
 `wire::session::PolicyPcrCommand`, `wire::attestation::QuoteCommand` and
 `wire::object::CreatePrimaryCommand` use the same selection type for different
 purposes. See the [migration table](../../CHANGELOG.md#unreleased) for old imports.
+
+For other low-level commands, `wire::frame::Command` encodes the common TPM
+framing. Handles and authorization are separate inputs:
+
+```rust
+use azure_tpm::{types::TpmCommandCode, wire::frame};
+
+let command = frame::Command::new(TpmCommandCode::ReadPublic, &[0x8100_0003], None)
+    .to_bytes(|_| {});
+```
+
+Use `Some(frame::Authorization::Passwords(&[&[]]))` for one empty password,
+or `Some(frame::Authorization::Sessions(entries))` for existing sessions.
+`None` omits the authorization area, even when a command operand is itself
+a policy-session handle. The encoder does not manage sessions and only supports
+empty nonces in existing-session entries.
 
 ## License
 
