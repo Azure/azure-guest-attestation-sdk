@@ -1882,6 +1882,89 @@ mod validation_tests {
         assert!(err.to_string().contains("24"));
     }
 
+    #[test]
+    fn policy_pcr_binds_the_session_to_the_selected_digest() {
+        struct ZeroPcr;
+
+        impl RawTpm for ZeroPcr {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                if hex::encode(command) == "8001000000140000017e00000001000b03800000" {
+                    // PCR 7 in the SHA-256 bank, containing 32 zero bytes.
+                    let mut response =
+                        hex::decode("80010000003e000000000000000100000001000b03800000000000010020")
+                            .unwrap();
+                    response.extend_from_slice(&[0; 32]);
+                    return Ok(response);
+                }
+                assert_eq!(
+                    hex::encode(command),
+                    concat!(
+                        "80010000003a0000017f030000010020",
+                        "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
+                        "00000001000b03800000"
+                    )
+                );
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        }
+
+        PanicTpm.policy_pcr(0x0300_0001, &[]).unwrap();
+        let err = ZeroPcr.policy_pcr(0x0300_0001, &[7]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    }
+
+    // Stop after checking the request so response parsing cannot mask a missing transmit.
+    struct ExpectedRequest<'a>(&'a str);
+
+    impl RawTpm for ExpectedRequest<'_> {
+        fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+            assert_eq!(hex::encode(command), self.0);
+            Err(io::ErrorKind::Interrupted.into())
+        }
+    }
+
+    #[test]
+    fn quote_with_key_encodes_the_signing_handle_and_pcr_bitmap() {
+        let tpm = ExpectedRequest(concat!(
+            "80020000002b0000015881000003",
+            "00000009400000090000000000",
+            "00000014000b00000001000b03810000"
+        ));
+        let err = tpm.quote_with_key(0x8100_0003, &[7, 0, 7]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn create_primary_encodes_rsa_and_ecc_creation_pcrs() {
+        let rsa = ExpectedRequest(concat!(
+            "8002000000450000013140000001",
+            "00000009400000090000000000000400000000",
+            "00160001000b000204320000001000100800000000000000",
+            "000000000001000b03810000"
+        ));
+        let err = rsa
+            .create_primary(
+                Hierarchy::Owner,
+                crate::types::rsa_unrestricted_sign_decrypt_public(),
+                &[0, 7],
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+
+        // ECC uses an empty selection and two zero-filled P-256 coordinates.
+        let coordinate = "00".repeat(32);
+        let request = format!(
+            "800200000081000001314000000b\
+             00000009400000090000000000000400000000\
+             00580023000b00040472000000100018000b00030010\
+             0020{coordinate}0020{coordinate}000000000000"
+        );
+        let err = ExpectedRequest(&request)
+            .create_primary_ecc(Hierarchy::Endorsement, ecc_unrestricted_signing_public())
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    }
+
     // ── quote_with_key: PCR index validation ────────────────────────
 
     #[test]
