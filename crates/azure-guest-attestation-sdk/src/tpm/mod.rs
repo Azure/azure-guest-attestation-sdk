@@ -24,6 +24,16 @@
 //!     Ok(())
 //! }
 //! ```
+//!
+//! Decode an existing `TPM2_PCR_Read` response without opening a device:
+//!
+//! ```
+//! use azure_guest_attestation_sdk::tpm::wire::pcr::ReadResponse;
+//!
+//! fn update_counter(response: &[u8]) -> std::io::Result<u32> {
+//!     Ok(ReadResponse::from_bytes(response)?.parameters.update_counter)
+//! }
+//! ```
 
 // Re-export sub-modules from the azure-tpm crate so that existing
 // `azure_guest_attestation_sdk::tpm::commands::*` paths keep working.
@@ -33,6 +43,7 @@ pub use azure_tpm::error;
 pub use azure_tpm::event_log;
 pub use azure_tpm::helpers;
 pub use azure_tpm::types;
+pub use azure_tpm::wire;
 
 /// Azure CVM-specific attestation operations built on top of [`azure_tpm`] TPM
 /// primitives: AK management, PCR quotes, ephemeral keys, ECC signing,

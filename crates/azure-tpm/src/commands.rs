@@ -36,8 +36,8 @@ use crate::helpers::{
     build_command_no_sessions, build_command_pw_sessions, parse_tpm_rc_with_cmd,
     tpm_rc_from_io_error,
 };
-use crate::pcr;
 use crate::types::command_prelude::*;
+use crate::{pcr, wire};
 use std::io;
 
 /// TPM2_SE_POLICY — starts a policy session that authorizes actions
@@ -515,9 +515,8 @@ impl<T: RawTpm> TpmCommandExt for T {
 
         // Loop issuing PCR_Read until all requested PCRs are returned or progress stalls.
         while !remaining.is_empty() {
-            let cmd_body = PcrReadCommand::new(pcr::SelectionList(vec![pcr::Selection::new(
-                alg, remaining,
-            )]));
+            let selection = pcr::Selection::new(alg, remaining);
+            let cmd_body = wire::pcr::ReadCommand::new(pcr::SelectionList(vec![selection]));
             let handles = cmd_body.handle_values();
             let cmd = build_command_no_sessions(TpmCommandCode::PcrRead, &handles, |b| {
                 cmd_body.parameters.marshal(b);
@@ -530,7 +529,7 @@ impl<T: RawTpm> TpmCommandExt for T {
                     "PCR_Read response too short",
                 ));
             }
-            let parsed = PcrReadResponse::from_bytes(&resp)?;
+            let parsed = wire::pcr::ReadResponse::from_bytes(&resp)?;
 
             let returned_indices: Vec<_> = parsed
                 .parameters

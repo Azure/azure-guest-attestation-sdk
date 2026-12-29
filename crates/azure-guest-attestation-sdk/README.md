@@ -79,6 +79,10 @@ println!("Request JSON: {}", report.json);
 
 ### Low-level TPM Usage
 
+Use `TpmCommandExt` to read PCR values from a device. To decode a saved
+`TPM2_PCR_Read` response instead, use
+`azure_guest_attestation_sdk::tpm::wire::pcr::ReadResponse::from_bytes`.
+
 ```rust
 use azure_guest_attestation_sdk::tpm::{Tpm, TpmCommandExt};
 use azure_guest_attestation_sdk::tpm::attestation::get_cvm_report;

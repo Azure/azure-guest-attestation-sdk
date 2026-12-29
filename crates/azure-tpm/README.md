@@ -6,6 +6,8 @@ This crate provides a platform-agnostic TPM 2.0 interface including:
 
 - **Device access** (`device`): Platform-agnostic TPM device communication (Linux `/dev/tpmrm0`, Windows TBS, in-process reference TPM)
 - **Commands** (`commands`): High-level TPM command implementations via `TpmCommandExt`
+- **PCRs** (`pcr`): PCR indices, banks and selections
+- **Wire messages** (`wire::pcr`): `ReadCommand` and `ReadResponse` for a single `TPM2_PCR_Read` exchange
 - **Types** (`types`): TPM 2.0 data structures and marshaling/unmarshaling
 - **Helpers** (`helpers`): Internal utilities for command building
 - **Event log** (`event_log`): TCG event log parsing

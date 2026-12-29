@@ -2865,109 +2865,6 @@ impl NvCertifyResponse {
     }
 }
 
-// PCR_Read command & response (single selection list already marshaled separately)
-define_handle_struct!(PcrReadCommandHandles;);
-
-#[derive(Debug, Clone)]
-pub struct PcrReadCommandParameters {
-    pub pcr_select: PcrSelectionList,
-}
-
-impl TpmMarshal for PcrReadCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.pcr_select.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadCommand {
-    pub header: TpmCommandHeader,
-    pub handles: PcrReadCommandHandles,
-    pub parameters: PcrReadCommandParameters,
-}
-
-impl PcrReadCommand {
-    pub fn new(pcr_select: PcrSelectionList) -> Self {
-        Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PcrRead),
-            handles: PcrReadCommandHandles,
-            parameters: PcrReadCommandParameters { pcr_select },
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 0] {
-        self.handles.to_array()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadResponseParameters {
-    pub update_counter: u32,
-    pub selections: Vec<PcrSelection>,
-    pub digests: Vec<Vec<u8>>,
-}
-
-impl TpmUnmarshal for PcrReadResponseParameters {
-    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let update_counter = u32::unmarshal(d, c)?;
-        // Selections: TPML_PCR_SELECTION
-        let sel_list = PcrSelectionList::unmarshal(d, c)?;
-        // Digests: TPML_DIGEST (reuse existing DigestList)
-        let digests = DigestList::unmarshal(d, c)?;
-
-        Ok(PcrReadResponseParameters {
-            update_counter,
-            selections: sel_list.0,
-            digests: digests.0,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadResponse {
-    pub header: TpmResponseHeader,
-    pub parameters: PcrReadResponseParameters,
-}
-
-impl PcrReadResponse {
-    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
-        if header.return_code != 0 {
-            return Err(io::Error::other(format!(
-                "PcrRead returned error 0x{:08x}",
-                header.return_code
-            )));
-        }
-
-        let mut param_start = cursor;
-        let mut param_size = None;
-        if header.has_sessions() {
-            let size = u32::unmarshal(bytes, &mut cursor)? as usize;
-            if cursor + size > bytes.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "PcrRead response parameter size exceeds buffer",
-                ));
-            }
-            param_start = cursor;
-            param_size = Some(size);
-        }
-
-        let mut param_cursor = cursor;
-        let parameters = PcrReadResponseParameters::unmarshal(bytes, &mut param_cursor)?;
-        if let Some(size) = param_size {
-            if param_cursor - param_start != size {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "PcrRead response parameter size mismatch",
-                ));
-            }
-        }
-
-        Ok(PcrReadResponse { header, parameters })
-    }
-}
-
 // --- Attestation Parsing --------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -3260,18 +3157,16 @@ pub mod command_prelude {
         NvReadResponse, NvReadResponseParameters, NvUndefineSpaceCommand,
         NvUndefineSpaceCommandHandles, NvUndefineSpaceCommandParameters, NvUndefineSpaceResponse,
         NvUndefineSpaceResponseParameters, NvWriteCommand, NvWriteCommandHandles,
-        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters, PcrReadCommand,
-        PcrReadCommandHandles, PcrReadCommandParameters, PcrReadResponse,
-        PcrReadResponseParameters, PcrSelectionList, PolicyGetDigestCommand,
-        PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters, PolicyGetDigestResponse,
-        PolicyGetDigestResponseParameters, PolicyPcrCommand, PolicyPcrCommandHandles,
-        PolicyPcrCommandParameters, QuoteCommand, QuoteCommandHandles, QuoteCommandParameters,
-        QuoteResponse, QuoteResponseParameters, ReadPublicCommand, ReadPublicCommandHandles,
-        ReadPublicCommandParameters, ReadPublicResponse, ReadPublicResponseParameters,
-        RsaDecryptCommand, RsaDecryptCommandHandles, RsaDecryptCommandParameters,
-        RsaDecryptResponse, RsaDecryptResponseParameters, SignCommand, SignCommandHandles,
-        SignCommandParameters, SignResponse, SignResponseParameters, StartAuthSessionCommand,
-        StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
+        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters, PcrSelectionList,
+        PolicyGetDigestCommand, PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters,
+        PolicyGetDigestResponse, PolicyGetDigestResponseParameters, PolicyPcrCommand,
+        PolicyPcrCommandHandles, PolicyPcrCommandParameters, QuoteCommand, QuoteCommandHandles,
+        QuoteCommandParameters, QuoteResponse, QuoteResponseParameters, ReadPublicCommand,
+        ReadPublicCommandHandles, ReadPublicCommandParameters, ReadPublicResponse,
+        ReadPublicResponseParameters, RsaDecryptCommand, RsaDecryptCommandHandles,
+        RsaDecryptCommandParameters, RsaDecryptResponse, RsaDecryptResponseParameters, SignCommand,
+        SignCommandHandles, SignCommandParameters, SignResponse, SignResponseParameters,
+        StartAuthSessionCommand, StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
         StartAuthSessionResponse, StartAuthSessionResponseHandles,
         StartAuthSessionResponseParameters, SymDefObject, TPM_ECC_NIST_P256, TPM_ECC_NIST_P384,
         Tpm2bBytes, Tpm2bMaxNvBuffer, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicEcc,
@@ -3415,59 +3310,6 @@ mod tests {
 
         let parsed = NvReadResponse::from_bytes(&response).expect("nv read resp");
         assert_eq!(parsed.parameters.data, data);
-    }
-
-    #[test]
-    fn pcr_read_session_parameter_size() {
-        // Header, parameter size, then an update counter and two empty lists.
-        let mut response = [
-            0x80, 2, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0,
-        ];
-        let parsed = PcrReadResponse::from_bytes(&response).unwrap();
-        assert_eq!(parsed.parameters.update_counter, 42);
-
-        for (size, kind) in [
-            (11, io::ErrorKind::InvalidData),
-            (13, io::ErrorKind::UnexpectedEof),
-        ] {
-            response[13] = size;
-            assert_eq!(
-                PcrReadResponse::from_bytes(&response).unwrap_err().kind(),
-                kind
-            );
-        }
-    }
-
-    #[test]
-    fn pcr_read_response_unmarshal() {
-        // Build synthetic PCR_Read response body (after header): updateCounter, selections, digests
-        let mut body = Vec::new();
-        42u32.marshal(&mut body); // update counter
-        // TPML_PCR_SELECTION with one selection for hash SHA256 selecting PCR0
-        let mut sel = [0u8; 3];
-        sel[0] = 1; // PCR 0
-        PcrSelectionList(vec![PcrSelection {
-            hash_alg: 0x000B,
-            size_of_select: 3,
-            select: sel,
-        }])
-        .marshal(&mut body);
-        // TPML_DIGEST count=1, digest size=32 (all zero)
-        1u32.marshal(&mut body);
-        (32u16).marshal(&mut body);
-        body.extend_from_slice(&[0u8; 32]);
-        let mut response = Vec::new();
-        response.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
-        let total_size = (10 + body.len()) as u32;
-        response.extend_from_slice(&total_size.to_be_bytes());
-        response.extend_from_slice(&0u32.to_be_bytes());
-        response.extend_from_slice(&body);
-
-        let parsed = PcrReadResponse::from_bytes(&response).expect("pcr read resp");
-        assert_eq!(parsed.parameters.update_counter, 42);
-        assert_eq!(parsed.parameters.selections.len(), 1);
-        assert_eq!(parsed.parameters.digests.len(), 1);
-        assert_eq!(parsed.parameters.digests[0].len(), 32);
     }
 
     #[test]

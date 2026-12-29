@@ -81,6 +81,8 @@ crates/azure-tpm/src/               # Platform-agnostic TPM 2.0 crate
 ├── device.rs         # Platform TPM access (Linux /dev/tpmrm0, Windows TBS, ref TPM)
 ├── commands.rs       # TpmCommandExt trait — high-level TPM operations
 ├── pcr.rs            # PCR banks, selections and bitmap encoding
+├── wire.rs           # TPM command and response layouts by family
+├── wire/pcr.rs       # TPM2_PCR_Read messages
 ├── types.rs          # TPM 2.0 structures and marshaling
 ├── helpers.rs        # Command buffer building utilities
 └── event_log.rs      # TCG event log parsing
@@ -136,9 +138,11 @@ Platform-agnostic TPM 2.0 primitives (device access, command execution, type mar
 
 Group related types and their operations by domain in `azure-tpm`. Import the
 module and qualify short names, for example `pcr::Algorithm` and `pcr::Selection`.
-Keep command and response structures in `types` alongside the shared marshaling
-traits. Existing paths such as `types::PcrAlgorithm` remain available through
-re-exports.
+`wire::pcr` owns the `TPM2_PCR_Read` messages. `wire::pcr::ReadCommand` takes
+a `pcr::SelectionList`, and `wire::pcr::ReadResponse` decodes one response.
+`TpmCommandExt::read_pcrs_for_alg` handles partial reads and restores the
+caller's ordering, including duplicates. Other command families and shared
+marshaling traits remain in `types`, as do aliases such as `types::PcrAlgorithm`.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`

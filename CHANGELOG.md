@@ -83,6 +83,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `TPM2_PCR_Read` wire types moved out of `azure_tpm::types`
+  and `types::command_prelude` without aliases. Import them from
+  `azure_tpm::wire::pcr` or `azure_guest_attestation_sdk::tpm::wire::pcr`.
+  The new names also appear in derived `Debug` output.
+
+  | Old name | New name |
+  | --- | --- |
+  | `PcrReadCommand` | `ReadCommand` |
+  | `PcrReadCommandHandles` | `ReadCommandHandles` |
+  | `PcrReadCommandParameters` | `ReadCommandParameters` |
+  | `PcrReadResponse` | `ReadResponse` |
+  | `PcrReadResponseParameters` | `ReadResponseParameters` |
+
+  PCR selections and `TpmCommandExt` calls are unchanged. When releasing
+  the SDK, set its minimum `azure-tpm` dependency to the first version
+  shipping `wire::pcr`.
+
 - **Breaking:** `tpm::attestation::get_user_data_nv` now returns
   `io::Result<Option<UserData<'static>>>` instead of
   `io::Result<Option<Vec<u8>>>`, and no longer trims trailing zeroes. Successful
