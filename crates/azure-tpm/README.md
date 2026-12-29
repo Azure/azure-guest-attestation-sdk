@@ -7,7 +7,7 @@ This crate provides a platform-agnostic TPM 2.0 interface including:
 - **Device access** (`device`): Platform-agnostic TPM device communication (Linux `/dev/tpmrm0`, Windows TBS, in-process reference TPM)
 - **Commands** (`commands`): High-level TPM command implementations via `TpmCommandExt`
 - **PCRs** (`pcr`): PCR indices, banks and selections
-- **Wire messages** (`wire::pcr`): `ReadCommand` and `ReadResponse` for a single `TPM2_PCR_Read` exchange
+- **Wire messages** (`wire`): PCR reads, session policies, quotes and primary object creation
 - **Types** (`types`): TPM 2.0 data structures and marshaling/unmarshaling
 - **Helpers** (`helpers`): Internal utilities for command building
 - **Event log** (`event_log`): TCG event log parsing
@@ -52,6 +52,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+### Working with TPM bytes
+
+Use `TpmCommandExt` for device operations. To encode just one PCR read
+without opening a device, pass a `pcr::SelectionList` to `wire::pcr`:
+
+```rust
+use azure_tpm::{pcr, wire};
+
+let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
+let request = wire::pcr::ReadCommand::new(selection).to_bytes();
+```
+
+`wire::pcr::ReadResponse::from_bytes` decodes a single response, which may
+contain only part of the selection. Use `read_pcrs_sha256` for the full read.
+`wire::session::PolicyPcrCommand`, `wire::attestation::QuoteCommand` and
+`wire::object::CreatePrimaryCommand` use the same selection type for different
+purposes. See the [migration table](../../CHANGELOG.md#unreleased) for old imports.
 
 ## License
 

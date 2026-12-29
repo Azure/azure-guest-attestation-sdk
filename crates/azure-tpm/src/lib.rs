@@ -12,7 +12,7 @@
 //! - **Commands** ([`commands`]): High-level TPM command implementations via [`TpmCommandExt`]
 //! - **Types** ([`types`]): TPM 2.0 data structures and marshaling
 //! - **PCRs** ([`pcr`]): PCR bank algorithms and selections
-//! - **Wire messages** ([`wire`]): Command and response layouts for `TPM2_PCR_Read`
+//! - **Wire messages** ([`wire`]): PCR reads, session policies, quotes and primary object creation
 //! - **Helpers** ([`helpers`]): Internal utilities for command building
 //! - **Event log** ([`event_log`]): TCG event log parsing
 //!

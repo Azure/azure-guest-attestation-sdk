@@ -25,13 +25,17 @@
 //! }
 //! ```
 //!
-//! Decode an existing `TPM2_PCR_Read` response without opening a device:
+//! Use [`pcr`] for PCR selections and [`wire`] for command and response bytes.
+//! For example, encode a request and decode a saved response without a device:
 //!
 //! ```
-//! use azure_guest_attestation_sdk::tpm::wire::pcr::ReadResponse;
+//! use azure_guest_attestation_sdk::tpm::{pcr, wire};
+//!
+//! let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
+//! let request = wire::pcr::ReadCommand::new(selection).to_bytes();
 //!
 //! fn update_counter(response: &[u8]) -> std::io::Result<u32> {
-//!     Ok(ReadResponse::from_bytes(response)?.parameters.update_counter)
+//!     Ok(wire::pcr::ReadResponse::from_bytes(response)?.parameters.update_counter)
 //! }
 //! ```
 

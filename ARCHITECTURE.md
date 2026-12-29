@@ -82,7 +82,11 @@ crates/azure-tpm/src/               # Platform-agnostic TPM 2.0 crate
 ├── commands.rs       # TpmCommandExt trait — high-level TPM operations
 ├── pcr.rs            # PCR banks, selections and bitmap encoding
 ├── wire.rs           # TPM command and response layouts by family
-├── wire/pcr.rs       # TPM2_PCR_Read messages
+├── wire/
+│   ├── attestation.rs # TPM2_Quote messages and TPMS_ATTEST quote decoding
+│   ├── object.rs      # TPM2_CreatePrimary messages
+│   ├── pcr.rs         # TPM2_PCR_Read messages
+│   └── session.rs     # TPM2_PolicyPCR messages
 ├── types.rs          # TPM 2.0 structures and marshaling
 ├── helpers.rs        # Command buffer building utilities
 └── event_log.rs      # TCG event log parsing
@@ -138,12 +142,20 @@ Platform-agnostic TPM 2.0 primitives (device access, command execution, type mar
 
 Group related types and their operations by domain in `azure-tpm`. Import the
 module and qualify short names, for example `pcr::Algorithm` and `pcr::Selection`.
-`wire::pcr` owns the `TPM2_PCR_Read` messages. `wire::pcr::ReadCommand` takes
-a `pcr::SelectionList`, and `wire::pcr::ReadResponse` decodes one response.
+`wire::pcr::ReadCommand` takes a `pcr::SelectionList`. Its `to_bytes()` method
+frames a single `TPM2_PCR_Read` without handles or sessions.
+`wire::pcr::ReadResponse` decodes one response.
 `TpmCommandExt::read_pcrs_for_alg` handles partial reads and restores the
-caller's ordering, including duplicates. Other command families and shared
-marshaling traits remain in `types`. The SDK exposes both `tpm::pcr` and
-`tpm::wire` so its users can use the same paths without a direct TPM dependency.
+caller's ordering, including duplicates.
+
+Other commands use the same `pcr::SelectionList` but belong to the family
+whose operation they perform. `wire::session` updates a policy session,
+`wire::attestation` describes a quote, and `wire::object` describes primary
+object creation. Recording PCRs at creation does not restrict use of the key.
+Shared headers, command codes, marshaling traits and unmigrated commands stay
+in `types`. The SDK exposes both `tpm::pcr` and `tpm::wire` without requiring a
+direct TPM dependency. Its `tpm::attestation` module is for Azure operations,
+not decoding TPM wire messages.
 
 `pcr::Index` checks the supported range (0–23). `pcr::Bitmap` is a bank-independent
 set of checked indices: collect `Index` values into it, or use `TryFrom<&[u32]>`
