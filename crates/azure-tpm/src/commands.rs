@@ -312,7 +312,8 @@ impl<T: RawTpm> TpmCommandExt for T {
     ) -> io::Result<CreatedPrimary> {
         let parameters = wire::object::CreatePrimaryCommandParameters {
             in_sensitive: empty_sensitive_create(),
-            in_public: public_template,
+            // Cloning clears cached bytes after callers edit the public inner fields.
+            in_public: public_template.clone(),
             outside_info: Tpm2bBytes(Vec::new()),
             creation_pcr: pcr::SelectionList::from_pcrs(pcrs),
         };
@@ -1839,6 +1840,24 @@ mod validation_tests {
                 .unwrap_err();
             assert_eq!(err.to_string(), message);
         }
+    }
+
+    #[test]
+    fn create_primary_uses_updated_fields_after_template_encoding() {
+        let mut template = crate::types::rsa_unrestricted_sign_decrypt_public();
+        let _ = template.bytes();
+        template.inner.auth_policy = Tpm2bBytes(vec![0xab, 0xcd]);
+
+        let tpm = ExpectedRequest(concat!(
+            "8002000000470000013140000001",
+            "00000009400000090000000000000400000000",
+            "00180001000b000204320002abcd001000100800000000000000",
+            "000000000001000b03810000"
+        ));
+        let error = tpm
+            .create_primary(Hierarchy::Owner, template, &[0, 7])
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     }
 
     #[test]
