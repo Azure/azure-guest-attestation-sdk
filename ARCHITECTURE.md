@@ -181,7 +181,10 @@ fields are pre-framing metadata: the encoder derives the wire tag from the
 stored authorization and the command code from `wire::Command::CODE`.
 Requests encoded without authorization do not carry an unused authorization
 field. RSA and ECC primary creation have separate typed requests and share
-creation parameter encoding and response decoding.
+creation parameter encoding and the response envelope. `CreatePrimaryResponse<P>`
+defaults to the RSA public-area type; ECC requests return
+`CreatePrimaryResponse<Tpm2bPublicEcc>` so decoding preserves the scheme hash,
+curve and both point coordinates instead of applying an RSA layout.
 
 `wire::frame::Response` retains the parsed header and borrows the body after
 checking the exact declared length and TPM success status. Its fields are

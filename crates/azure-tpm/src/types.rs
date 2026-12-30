@@ -1851,8 +1851,9 @@ pub struct TpmtPublicEcc {
     pub auth_policy: Tpm2bBytes,
     pub symmetric: SymDefObject,
     pub scheme: EccScheme,
-    pub curve_id: u16,   // TPM_ECC_NIST_P256 = 0x0003
-    pub kdf_scheme: u16, // typically TPM_ALG_NULL
+    pub curve_id: u16, // TPM_ECC_NIST_P256 = 0x0003
+    /// KDF identifier; decoding currently supports only TPM_ALG_NULL.
+    pub kdf_scheme: u16,
     pub unique: TpmsEccPoint,
 }
 
@@ -1877,6 +1878,19 @@ impl TpmMarshal for EccScheme {
     }
 }
 
+impl TpmUnmarshal for EccScheme {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        match u16::unmarshal(d, c)? {
+            0x0010 => Ok(Self::Null),
+            ALG_ECDSA => Ok(Self::Ecdsa(u16::unmarshal(d, c)?)),
+            scheme => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsupported ECC scheme 0x{scheme:04x}"),
+            )),
+        }
+    }
+}
+
 impl TpmMarshal for TpmtPublicEcc {
     fn marshal(&self, buf: &mut Vec<u8>) {
         self.type_alg.marshal(buf);
@@ -1891,7 +1905,64 @@ impl TpmMarshal for TpmtPublicEcc {
     }
 }
 
+impl TpmUnmarshal for TpmtPublicEcc {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        let type_alg = u16::unmarshal(d, c)?;
+        if type_alg != ALG_ECC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected ECC public type",
+            ));
+        }
+        let name_alg = u16::unmarshal(d, c)?;
+        let object_attributes = u32::unmarshal(d, c)?;
+        let auth_policy = Tpm2bBytes::unmarshal(d, c)?;
+        let symmetric = SymDefObject::unmarshal(d, c)?;
+        let scheme = EccScheme::unmarshal(d, c)?;
+        let curve_id = u16::unmarshal(d, c)?;
+        let kdf_scheme = u16::unmarshal(d, c)?;
+        if kdf_scheme != 0x0010 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsupported ECC KDF scheme 0x{kdf_scheme:04x}"),
+            ));
+        }
+        let unique = TpmsEccPoint::unmarshal(d, c)?;
+        Ok(Self {
+            type_alg,
+            name_alg,
+            object_attributes,
+            auth_policy,
+            symmetric,
+            scheme,
+            curve_id,
+            kdf_scheme,
+            unique,
+        })
+    }
+}
+
 pub type Tpm2bPublicEcc = Tpm2b<TpmtPublicEcc>;
+
+impl TpmUnmarshal for Tpm2bPublicEcc {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        let size = usize::from(u16::unmarshal(d, c)?);
+        let public = d
+            .get(*c..)
+            .and_then(|remaining| remaining.get(..size))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "ECC public size"))?;
+        let mut inner_cursor = 0;
+        let inner = TpmtPublicEcc::unmarshal(public, &mut inner_cursor)?;
+        if inner_cursor != public.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ECC public size mismatch",
+            ));
+        }
+        *c += size;
+        Ok(Self::new(inner))
+    }
+}
 
 /// Unrestricted signing ECC P-256 template: fixedTPM|fixedParent|sensitiveDataOrigin|userWithAuth|sign
 pub fn ecc_unrestricted_signing_public() -> Tpm2bPublicEcc {
@@ -3484,6 +3555,44 @@ pub mod command_prelude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecc_public_decoder_rejects_malformed_or_unsupported_layouts() {
+        let bytes = hex::decode("00180023000b0004047200000010001000030010000111000122").unwrap();
+        let parsed = Tpm2bPublicEcc::unmarshal(&bytes, &mut 0).unwrap();
+        assert!(matches!(parsed.inner.scheme, EccScheme::Null));
+        let mut encoded = Vec::new();
+        parsed.marshal(&mut encoded);
+        assert_eq!(encoded, bytes);
+
+        for (offset, value, message) in [
+            (2, 0x0001u16, "expected ECC public type"),
+            (14, 0x0019, "unsupported ECC scheme 0x0019"),
+            (18, 0x0020, "unsupported ECC KDF scheme 0x0020"),
+        ] {
+            let mut invalid = bytes.clone();
+            invalid[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+            let error = Tpm2bPublicEcc::unmarshal(&invalid, &mut 0).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), message);
+        }
+
+        let mut short = bytes.clone();
+        short[..2].copy_from_slice(&23u16.to_be_bytes());
+        let error = Tpm2bPublicEcc::unmarshal(&short, &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.to_string(), "ecc point y");
+
+        let mut trailing = bytes.clone();
+        trailing[..2].copy_from_slice(&25u16.to_be_bytes());
+        trailing.push(0xaa);
+        let error = Tpm2bPublicEcc::unmarshal(&trailing, &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "ECC public size mismatch");
+
+        let error = Tpm2bPublicEcc::unmarshal(&bytes[..bytes.len() - 1], &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
 
     #[test]
     fn marshal_rsa_restricted_public_nonzero() {

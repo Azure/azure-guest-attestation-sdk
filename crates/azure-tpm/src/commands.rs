@@ -1842,6 +1842,85 @@ mod validation_tests {
         }
     }
 
+    #[cfg(vtpm_tests)]
+    #[test]
+    fn vtpm_create_primary_ecc_preserves_tpm_public_area() -> io::Result<()> {
+        use crate::device::Tpm;
+
+        let tpm = Tpm::open_reference_for_tests()?;
+        let created =
+            tpm.create_primary_ecc(Hierarchy::Owner, ecc_unrestricted_signing_public())?;
+        let request = frame::Command::new(TpmCommandCode::ReadPublic, &[created.handle], None)
+            .to_bytes(|_| {});
+        let response = tpm.transmit_raw(&request)?;
+        let frame = frame::Response::parse(&response, TpmCommandCode::ReadPublic)?;
+        let (_, body) = frame.into_parts();
+        let mut cursor = 0;
+        let size = usize::from(u16::unmarshal(body, &mut cursor)?);
+        let public = body.get(..cursor + size).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "ReadPublic public area")
+        })?;
+        assert_eq!(created.public, public);
+        tpm.flush_context(created.handle)?;
+        Ok(())
+    }
+
+    #[test]
+    fn create_primary_ecc_preserves_returned_public_area() {
+        struct EccPrimaryReply(Vec<u8>);
+        impl RawTpm for EccPrimaryReply {
+            fn transmit_raw(&self, _command: &[u8]) -> io::Result<Vec<u8>> {
+                Ok(self.0.clone())
+            }
+        }
+
+        let public = hex::decode(format!(
+            "005a0023000b000404720002aabb00100018000b000300100020{}0020{}",
+            "11".repeat(32),
+            "22".repeat(32),
+        ))
+        .unwrap();
+        let mut parameters = public.clone();
+        // Empty creation data/hash, creation ticket, and a SHA-256 object name.
+        parameters.extend_from_slice(&hex::decode("0000000080214000000100000022000b").unwrap());
+        parameters.extend_from_slice(&[0x33; 32]);
+        let mut response = Vec::new();
+        response.extend_from_slice(&crate::types::TPM_ST_SESSIONS.to_be_bytes());
+        response.extend_from_slice(&(23u32 + parameters.len() as u32).to_be_bytes());
+        response.extend_from_slice(&0u32.to_be_bytes());
+        response.extend_from_slice(&0x8000_0001u32.to_be_bytes());
+        response.extend_from_slice(&(parameters.len() as u32).to_be_bytes());
+        response.extend_from_slice(&parameters);
+        response.extend_from_slice(&[0; 5]); // Password-session response authorization.
+
+        let frame = frame::Response::parse(&response, TpmCommandCode::CreatePrimary).unwrap();
+        let parsed =
+            <wire::object::CreatePrimaryEccCommand<'_> as wire::Command>::decode_response(frame)
+                .unwrap();
+        let area = &parsed.parameters.out_public.inner;
+        assert_eq!(area.type_alg, 0x0023);
+        assert_eq!(area.name_alg, ALG_SHA256);
+        assert_eq!(area.object_attributes, 0x0004_0472);
+        assert_eq!(area.auth_policy.0, [0xaa, 0xbb]);
+        assert_eq!(area.symmetric.alg, 0x0010);
+        assert!(matches!(area.scheme, EccScheme::Ecdsa(ALG_SHA256)));
+        assert_eq!(area.curve_id, 0x0003);
+        assert_eq!(area.kdf_scheme, 0x0010);
+        assert_eq!(area.unique.x, [0x11; 32]);
+        assert_eq!(area.unique.y, [0x22; 32]);
+        assert_eq!(
+            parsed.parameters.name.0,
+            [&[0, 0x0b][..], &[0x33; 32]].concat()
+        );
+
+        let template = ecc_unrestricted_signing_public_with_policy(vec![0xaa, 0xbb]);
+        let created = EccPrimaryReply(response)
+            .create_primary_ecc(Hierarchy::Owner, template)
+            .unwrap();
+        assert_eq!(created.handle, 0x8000_0001);
+        assert_eq!(created.public, public);
+    }
+
     #[test]
     fn create_primary_uses_updated_fields_after_template_encoding() {
         let mut template = crate::types::rsa_unrestricted_sign_decrypt_public();

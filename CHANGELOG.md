@@ -92,6 +92,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ECC primary creation decodes the returned public area as `Tpm2bPublicEcc`,
+  retaining the ECDSA hash, curve, KDF identifier and both point coordinates
+  when returning its encoded bytes. `CreatePrimaryResponse<P>` and its
+  parameters default to the existing RSA representation; the ECC command
+  returns `CreatePrimaryResponse<Tpm2bPublicEcc>`. ECC decoding supports the
+  modeled NULL/ECDSA schemes with a NULL KDF and rejects unsupported layouts
+  or inconsistent public-area sizes instead of silently losing fields.
+
 - **Breaking:** TPM request types that use authorization now borrow it directly
   in a private field and carry a lifetime parameter. Use their constructors
   instead of struct literals, then `.with_authorization(Authorization::Passwords(values))`

@@ -6,7 +6,8 @@
 //! [`CreatePrimaryCommand`] takes an RSA public template;
 //! [`CreatePrimaryEccCommand`] takes an ECC template. Both
 //! [`crate::TpmCommandExt::create_primary`] and
-//! [`crate::TpmCommandExt::create_primary_ecc`] use [`CreatePrimaryResponse`].
+//! [`crate::TpmCommandExt::create_primary_ecc`] use [`CreatePrimaryResponse`],
+//! parameterized by the corresponding RSA or ECC public-area type.
 
 use crate::pcr;
 use crate::types::{
@@ -163,7 +164,7 @@ impl<'a> CreatePrimaryEccCommand<'a> {
 
 impl super::Command for CreatePrimaryEccCommand<'_> {
     const CODE: TpmCommandCode = TpmCommandCode::CreatePrimary;
-    type Response = CreatePrimaryResponse;
+    type Response = CreatePrimaryResponse<Tpm2bPublicEcc>;
 
     fn to_bytes(&self) -> Vec<u8> {
         frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
@@ -183,10 +184,12 @@ pub struct CreatePrimaryResponseHandles {
 }
 
 /// Public area and creation evidence returned by the TPM.
+///
+/// `P` is [`Tpm2bPublic`] for RSA or [`Tpm2bPublicEcc`] for ECC.
 #[derive(Debug, Clone)]
-pub struct CreatePrimaryResponseParameters {
-    /// Public area of the new object.
-    pub out_public: Tpm2bPublic,
+pub struct CreatePrimaryResponseParameters<P = Tpm2bPublic> {
+    /// Public area of the new object (RSA by default).
+    pub out_public: P,
     /// Encoded `TPMS_CREATION_DATA`.
     pub creation_data: Tpm2bBytes,
     /// Digest of the creation data.
@@ -199,11 +202,11 @@ pub struct CreatePrimaryResponseParameters {
     pub qualified_name: Tpm2bBytes,
 }
 
-impl CreatePrimaryResponseParameters {
+impl<P: TpmUnmarshal> CreatePrimaryResponseParameters<P> {
     fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
         let _param_size = u32::unmarshal(d, c)?;
 
-        let out_public = Tpm2bPublic::unmarshal(d, c)?;
+        let out_public = P::unmarshal(d, c)?;
         let creation_data = Tpm2bBytes::unmarshal(d, c)?;
         let creation_hash = Tpm2bBytes::unmarshal(d, c)?;
         if *c + 2 + 4 > d.len() {
@@ -229,19 +232,22 @@ impl CreatePrimaryResponseParameters {
     }
 }
 
-/// A `TPM2_CreatePrimary` response.
+/// A `TPM2_CreatePrimary` response with an algorithm-specific public area.
+///
+/// The default public-area type is RSA; [`CreatePrimaryEccCommand`] returns
+/// `CreatePrimaryResponse<Tpm2bPublicEcc>`.
 #[derive(Debug, Clone)]
-pub struct CreatePrimaryResponse {
+pub struct CreatePrimaryResponse<P = Tpm2bPublic> {
     /// TPM response header.
     pub header: TpmResponseHeader,
     /// Created object handle.
     pub handles: CreatePrimaryResponseHandles,
     /// Public area and creation evidence.
-    pub parameters: CreatePrimaryResponseParameters,
+    pub parameters: CreatePrimaryResponseParameters<P>,
 }
 
 impl CreatePrimaryResponse {
-    /// Decode a complete response, rejecting TPM errors and truncated fields.
+    /// Decode a complete RSA response, rejecting TPM errors and truncated fields.
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
         let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
@@ -252,7 +258,9 @@ impl CreatePrimaryResponse {
         }
         Self::decode_body(header, &bytes[cursor..])
     }
+}
 
+impl<P: TpmUnmarshal> CreatePrimaryResponse<P> {
     /// Decode creation fields from a length-checked, successful frame.
     /// Session authentication is not performed.
     pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
