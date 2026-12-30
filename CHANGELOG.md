@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CreatePrimaryCommandParameters<P>` debug output omits sensitive creation
+  inputs and their cached encoding for both RSA and ECC templates, including
+  when formatting parameters directly or through the RSA request.
+
 - ECC primary creation decodes the returned public area as `Tpm2bPublicEcc`,
   retaining the ECDSA hash, curve, KDF identifier and both point coordinates
   when returning its encoded bytes. `CreatePrimaryResponse<P>` and its

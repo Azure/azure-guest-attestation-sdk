@@ -1793,23 +1793,47 @@ mod validation_tests {
     }
 
     #[test]
-    fn ecc_request_debug_redacts_sensitive_creation_and_authorization() {
-        let parameters = wire::object::CreatePrimaryCommandParameters {
-            in_sensitive: crate::types::Tpm2b::new(crate::types::TpmsSensitiveCreate {
-                user_auth: Tpm2bBytes(vec![0x11, 0x22]),
-                data: Tpm2bBytes(vec![0xdd, 0xee]),
-            }),
-            in_public: ecc_unrestricted_signing_public(),
-            outside_info: Tpm2bBytes(Vec::new()),
-            creation_pcr: pcr::SelectionList::from_pcrs(&[]),
-        };
-        let passwords: &[&[u8]] = &[&[0xab, 0xcd]];
-        let command = wire::object::CreatePrimaryEccCommand::new(Hierarchy::Owner, parameters)
-            .with_authorization(frame::Authorization::Passwords(passwords));
-        let debug = format!("{command:?}");
-        for secret in ["[17, 34]", "[221, 238]", "[171, 205]"] {
-            assert!(!debug.contains(secret), "{debug}");
+    fn primary_debug_redacts_sensitive_creation_and_authorization() {
+        fn parameters<P>(in_public: P) -> wire::object::CreatePrimaryCommandParameters<P> {
+            let mut in_sensitive = crate::types::Tpm2b::new(crate::types::TpmsSensitiveCreate {
+                user_auth: Tpm2bBytes(vec![0x31, 0x42]),
+                data: Tpm2bBytes(vec![0x53, 0x64]),
+            });
+            let _ = in_sensitive.bytes();
+            in_sensitive.inner.user_auth = Tpm2bBytes(vec![0x11, 0x22]);
+            in_sensitive.inner.data = Tpm2bBytes(vec![0xdd, 0xee]);
+            wire::object::CreatePrimaryCommandParameters {
+                in_sensitive,
+                in_public,
+                outside_info: Tpm2bBytes(Vec::new()),
+                creation_pcr: pcr::SelectionList::from_pcrs(&[]),
+            }
         }
+
+        fn assert_redacted(value: &impl std::fmt::Debug) {
+            for debug in [format!("{value:?}"), format!("{value:#?}")] {
+                let compact = debug.split_whitespace().collect::<String>();
+                for secret in ["17,34", "221,238", "49,66", "83,100", "171,205"] {
+                    assert!(!compact.contains(secret), "{debug}");
+                }
+            }
+        }
+
+        let passwords: &[&[u8]] = &[&[0xab, 0xcd]];
+        let rsa = wire::object::CreatePrimaryCommand::new(
+            Hierarchy::Owner,
+            parameters(crate::types::rsa_unrestricted_sign_decrypt_public()),
+        )
+        .with_authorization(frame::Authorization::Passwords(passwords));
+        let ecc = wire::object::CreatePrimaryEccCommand::new(
+            Hierarchy::Owner,
+            parameters(ecc_unrestricted_signing_public()),
+        )
+        .with_authorization(frame::Authorization::Passwords(passwords));
+        assert_redacted(&rsa.parameters);
+        assert_redacted(&rsa);
+        assert_redacted(&ecc.parameters);
+        assert_redacted(&ecc);
     }
 
     #[test]

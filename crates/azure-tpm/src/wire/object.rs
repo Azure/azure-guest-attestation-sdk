@@ -32,7 +32,9 @@ impl CreatePrimaryCommandHandles {
 }
 
 /// Inputs for primary object creation.
-#[derive(Debug, Clone)]
+///
+/// Debug output omits `in_sensitive`, including any cached encoding.
+#[derive(Clone)]
 pub struct CreatePrimaryCommandParameters<P = Tpm2bPublic> {
     /// Authorization value and sensitive creation data.
     pub in_sensitive: Tpm2bSensitiveCreate,
@@ -42,6 +44,16 @@ pub struct CreatePrimaryCommandParameters<P = Tpm2bPublic> {
     pub outside_info: Tpm2bBytes,
     /// PCRs recorded at creation, not an authorization policy.
     pub creation_pcr: pcr::SelectionList,
+}
+
+impl<P: std::fmt::Debug> std::fmt::Debug for CreatePrimaryCommandParameters<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatePrimaryCommandParameters")
+            .field("in_public", &self.in_public)
+            .field("outside_info", &self.outside_info)
+            .field("creation_pcr", &self.creation_pcr)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<P: TpmMarshal> TpmMarshal for CreatePrimaryCommandParameters<P> {
