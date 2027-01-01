@@ -105,7 +105,7 @@ jobs:
       - name: Install Strawberry Perl (Windows)
         if: runner.os == 'Windows'
         run: choco install strawberryperl --no-progress -y
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest@0.9.150
           fallback: none
@@ -132,7 +132,7 @@ jobs:
         uses: ./.github/actions/rust-toolchain
         with:
           toolchain: msrv
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov@0.9.4, cargo-audit@0.23.0, cargo-deny@0.22.3
           fallback: none
