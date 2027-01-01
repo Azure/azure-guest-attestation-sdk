@@ -349,7 +349,7 @@ impl<T: RawTpm> TpmCommandExt for T {
         }
 
         let mut pub_cursor = 0usize;
-        let in_public = Tpm2bPublic::unmarshal(in_public_blob, &mut pub_cursor)?;
+        let in_public = Tpm2bBytes::unmarshal(in_public_blob, &mut pub_cursor)?;
         if pub_cursor != in_public_blob.len() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1745,6 +1745,31 @@ mod validation_tests {
         assert_eq!(parsed.parameters.name.0, [0xaa, 0xbb, 0xcc]);
         assert_eq!(parsed.parameters.qualified_name.0, [0xdd, 0xee]);
         assert_eq!(hex::encode(tpm.read_public(0x8100_0003).unwrap()), PUBLIC);
+    }
+
+    #[test]
+    fn load_preserves_ecc_public_bytes() {
+        const PUBLIC: &str = concat!(
+            "00580023000b00040072000000100018000b00030010",
+            "00200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            "00202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        );
+        struct LoadCapture;
+        impl RawTpm for LoadCapture {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                let expected = format!(
+                    "8002000000770000015781000003\
+                     000000094000000900000000000000{PUBLIC}"
+                );
+                assert_eq!(hex::encode(command), expected);
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        }
+        let public = hex::decode(PUBLIC).unwrap();
+        let error = LoadCapture
+            .load(0x8100_0003, &[], &[0, 0], &public)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     }
 
     #[cfg(vtpm_tests)]

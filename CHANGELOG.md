@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Load preserves algorithm-independent public blobs rather than decoding them
+  as RSA. `LoadCommandParameters::in_public` is now `Tpm2bBytes`; the high-level
+  `load` API retains its existing sized-blob inputs and trailing-byte checks.
+
 - ReadPublic preserves the original public area for RSA, ECC and other key
   algorithms. `ReadPublicResponseParameters::out_public` is now `Tpm2bBytes`
   rather than the RSA-only `Tpm2bPublic`; marshal it for the complete TPM2B_PUBLIC

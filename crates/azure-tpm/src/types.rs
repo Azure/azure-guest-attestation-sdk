@@ -272,7 +272,8 @@ define_handle_struct!(LoadCommandHandles { parent_handle });
 #[derive(Debug, Clone)]
 pub struct LoadCommandParameters {
     pub in_private: Tpm2bPrivate,
-    pub in_public: Tpm2bPublic,
+    /// Original TPMT_PUBLIC payload; marshaling adds the TPM2B size prefix.
+    pub in_public: Tpm2bBytes,
 }
 
 impl TpmMarshal for LoadCommandParameters {
