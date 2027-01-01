@@ -3387,12 +3387,27 @@ impl SignResponse {
     fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
         let mut cursor = 0;
 
-        // Skip paramSize for sessions response
-        if header.has_sessions() {
-            let _param_size = u32::unmarshal(bytes, &mut cursor)?;
-        }
-
-        let parameters = SignResponseParameters::unmarshal(bytes, &mut cursor)?;
+        let parameters = if header.has_sessions() {
+            let size = u32::unmarshal(bytes, &mut cursor)? as usize;
+            let parameter_bytes = bytes[cursor..].get(..size).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Sign response parameter size exceeds buffer",
+                )
+            })?;
+            let mut parameter_cursor = 0;
+            let parameters =
+                SignResponseParameters::unmarshal(parameter_bytes, &mut parameter_cursor)?;
+            if parameter_cursor != size {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Sign response parameter size mismatch",
+                ));
+            }
+            parameters
+        } else {
+            SignResponseParameters::unmarshal(bytes, &mut cursor)?
+        };
         Ok(SignResponse { header, parameters })
     }
 }
@@ -3775,6 +3790,55 @@ mod tests {
         let response = hex::decode("80010000000e0000000000580023").unwrap();
         let error = ReadPublicResponse::from_bytes(&response).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn sign_response_preserves_signatures_with_and_without_authorization() {
+        for encoded in [
+            "800100000012000000000014000b0002aabb",
+            "80020000001f00000000000000080014000b0002aabb0002ccdd010002eeff",
+        ] {
+            let response = hex::decode(encoded).unwrap();
+            let checked = frame::Response::parse(&response, TpmCommandCode::Sign).unwrap();
+            for parsed in [
+                SignResponse::from_bytes(&response).unwrap(),
+                SignResponse::decode(checked).unwrap(),
+            ] {
+                let TpmtSignature::Rsassa { hash_alg, sig } = parsed.parameters.signature else {
+                    panic!("expected RSA signature");
+                };
+                assert_eq!(hash_alg, ALG_SHA256);
+                assert_eq!(sig, [0xaa, 0xbb]);
+            }
+        }
+    }
+
+    #[test]
+    fn sign_response_confines_signature_to_parameter_section() {
+        let valid =
+            hex::decode("80020000001f00000000000000080014000b0002aabb0002ccdd010002eeff").unwrap();
+        let missing_signature =
+            hex::decode("80020000001700000000000000040014000b0000000000").unwrap();
+        let mut oversized = valid.clone();
+        oversized[10..14].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut undersized = valid.clone();
+        undersized[10..14].copy_from_slice(&7u32.to_be_bytes());
+        let mut trailing = valid;
+        trailing[10..14].copy_from_slice(&9u32.to_be_bytes());
+        for (response, kind) in [
+            (missing_signature, io::ErrorKind::UnexpectedEof),
+            (oversized, io::ErrorKind::UnexpectedEof),
+            (undersized, io::ErrorKind::UnexpectedEof),
+            (trailing, io::ErrorKind::InvalidData),
+        ] {
+            let checked = frame::Response::parse(&response, TpmCommandCode::Sign).unwrap();
+            for error in [
+                SignResponse::from_bytes(&response).unwrap_err(),
+                SignResponse::decode(checked).unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), kind);
+            }
+        }
     }
 
     // ==================== ECC Type Tests ====================

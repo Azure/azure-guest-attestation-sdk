@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sign decodes signatures only within the declared session parameter section,
+  rejecting truncated or inconsistent sizes without consuming authorization bytes.
+  Response authorization authentication remains a separate follow-up.
+
 - CreatePrimary confines fields to the declared parameter section and no longer
   reads the nonexistent `CreatePrimaryResponseParameters::qualified_name` field.
   Creation evidence ends at `name`, before response authorization bytes.
