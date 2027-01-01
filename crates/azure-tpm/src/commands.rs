@@ -32,6 +32,7 @@ use crate::device::RawTpm;
 use crate::helpers::hex_fmt;
 use crate::helpers::tpm_rc_from_io_error;
 use crate::types::command_prelude::*;
+use crate::types::validate_public_area;
 use crate::wire::Command as _;
 use crate::wire::frame;
 use crate::{pcr, wire};
@@ -356,6 +357,7 @@ impl<T: RawTpm> TpmCommandExt for T {
                 "TPM2B_PUBLIC blob has trailing bytes",
             ));
         }
+        validate_public_area(&in_public.0)?;
 
         let parameters = LoadCommandParameters {
             in_private,
@@ -1770,6 +1772,102 @@ mod validation_tests {
             .load(0x8100_0003, &[], &[0, 0], &public)
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn read_public_and_load_preserve_algorithm_specific_public_fields() {
+        struct PublicTransport(Vec<u8>);
+        impl RawTpm for PublicTransport {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                if command[6..10] == [0, 0, 1, 0x57] {
+                    assert!(command.ends_with(&self.0));
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let mut response = hex::decode("80010000000000000000").unwrap();
+                response.extend_from_slice(&self.0);
+                response.extend_from_slice(&[0; 4]);
+                let size = u32::try_from(response.len()).unwrap();
+                response[2..6].copy_from_slice(&size.to_be_bytes());
+                Ok(response)
+            }
+        }
+        for encoded in [
+            "0001000b000400720000001000150800000000000002aabb", // RSAES
+            "0001000b00040072000000100016000b0800000000000002aabb", // RSAPSS
+            "0001000b00040072000000100017000b0800000000000002aabb", // OAEP
+            "0023000b00040072000000100019000b00030020000b0001aa0001bb", // ECDH, KDF
+            "0023000b0004007200000010001a000b0001000300100001aa0001bb", // ECDAA
+            "0008000b0004007200000005000b0002aabb",             // HMAC
+            "0008000b000400720000000a000b00220002aabb",         // XOR, KDF selector
+            "0008000b00040072000000100002aabb",                 // keyed hash, NULL
+            "0025000b0004007200000006008000430002aabb",         // AES
+        ] {
+            let public = hex::decode(encoded).unwrap();
+            let mut blob = u16::try_from(public.len()).unwrap().to_be_bytes().to_vec();
+            blob.extend_from_slice(&public);
+            let tpm = PublicTransport(blob.clone());
+            assert_eq!(tpm.read_public(0x8100_0003).unwrap(), blob);
+            let error = tpm.load(0x8100_0003, &[], &[0, 0], &blob).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        }
+    }
+
+    #[test]
+    fn read_public_and_load_reject_malformed_public_areas() {
+        struct PublicReply(Vec<u8>);
+        impl RawTpm for PublicReply {
+            fn transmit_raw(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+                let mut response = hex::decode("80010000000000000000").unwrap();
+                response.extend_from_slice(&self.0);
+                response.extend_from_slice(&[0; 4]);
+                let size = u32::try_from(response.len()).unwrap();
+                response[2..6].copy_from_slice(&size.to_be_bytes());
+                Ok(response)
+            }
+        }
+        struct NoTransmit;
+        impl RawTpm for NoTransmit {
+            fn transmit_raw(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+                panic!("malformed public area must be rejected before Load");
+            }
+        }
+        let rsa = hex::decode("0001000b00040072000000100014000b0800000000000002aabb").unwrap();
+        let ecc = hex::decode(concat!(
+            "0023000b00040072000000100018000b00030010",
+            "00200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            "00202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        ))
+        .unwrap();
+        let mut malformed = Vec::new();
+        let keyed_hash = hex::decode("0008000b000400720000000a000b00220002aabb").unwrap();
+        let symmetric = hex::decode("0025000b0004007200000006008000430002aabb").unwrap();
+        for public in [&rsa, &ecc, &keyed_hash, &symmetric] {
+            for size in 0..public.len() {
+                malformed.push(public[..size].to_vec());
+            }
+            let mut trailing = public.clone();
+            trailing.push(0);
+            malformed.push(trailing);
+            if public == &rsa || public == &ecc {
+                let mut unknown_scheme = public.clone();
+                unknown_scheme[12..14].copy_from_slice(&0xffffu16.to_be_bytes());
+                malformed.push(unknown_scheme);
+            }
+        }
+        malformed.push(hex::decode("ffff000b000400720000").unwrap());
+        for public in malformed {
+            let mut blob = Vec::new();
+            blob.extend_from_slice(&u16::try_from(public.len()).unwrap().to_be_bytes());
+            blob.extend_from_slice(&public);
+            let tpm = PublicReply(blob.clone());
+            assert!(
+                tpm.execute(&ReadPublicCommand::new(0x8100_0003)).is_err(),
+                "typed ReadPublic accepted {}",
+                hex::encode(&public)
+            );
+            assert!(tpm.read_public(0x8100_0003).is_err());
+            assert!(NoTransmit.load(0x8100_0003, &[], &[0, 0], &blob).is_err());
+        }
     }
 
     #[cfg(vtpm_tests)]

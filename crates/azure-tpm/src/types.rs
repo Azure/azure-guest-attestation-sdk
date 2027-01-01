@@ -1390,6 +1390,7 @@ pub struct ReadPublicResponseParameters {
 impl TpmUnmarshal for ReadPublicResponseParameters {
     fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
         let out_public = Tpm2bBytes::unmarshal(d, c)?;
+        validate_public_area(&out_public.0)?;
         let name = Tpm2bBytes::unmarshal(d, c)?;
         let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
         Ok(ReadPublicResponseParameters {
@@ -1597,6 +1598,111 @@ impl TpmMarshal for Tpm2bBytes {
 
 /// TPM2B_PRIVATE wrapper (alias to raw TPM2B bytes container).
 pub type Tpm2bPrivate = Tpm2bBytes;
+
+/// Validate the complete TPMT_PUBLIC layout without re-encoding its bytes.
+pub(crate) fn validate_public_area(public: &[u8]) -> io::Result<()> {
+    let mut cursor = 0;
+    let type_alg = u16::unmarshal(public, &mut cursor)?;
+    validate_public_hash(public, &mut cursor, true)?;
+    u32::unmarshal(public, &mut cursor)?; // objectAttributes
+    Tpm2bBytes::unmarshal(public, &mut cursor)?; // authPolicy
+    match type_alg {
+        0x0001 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 | 0x0015 => {} // NULL, RSAES
+                0x0014 | 0x0016 | 0x0017 => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            u16::unmarshal(public, &mut cursor)?; // keyBits
+            u32::unmarshal(public, &mut cursor)?; // exponent
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        0x0023 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 => {}
+                0x0018 | 0x0019 | 0x001b | 0x001c | 0x001d => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                }
+                0x001a => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                    u16::unmarshal(public, &mut cursor)?; // ECDAA count
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            u16::unmarshal(public, &mut cursor)?; // curveID
+            validate_public_kdf(public, &mut cursor)?;
+            TpmsEccPoint::unmarshal(public, &mut cursor)?;
+        }
+        0x0008 => {
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 => {}
+                0x0005 => validate_public_hash(public, &mut cursor, false)?,
+                0x000a => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                    if !matches!(
+                        u16::unmarshal(public, &mut cursor)?,
+                        0x0007 | 0x0020 | 0x0021 | 0x0022
+                    ) {
+                        return Err(invalid_public_selector());
+                    }
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        0x0025 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        _ => return Err(invalid_public_selector()),
+    }
+    if cursor != public.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "TPMT_PUBLIC has trailing bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_public_selector() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "unsupported TPMT_PUBLIC algorithm selector",
+    )
+}
+
+fn validate_public_hash(public: &[u8], cursor: &mut usize, allow_null: bool) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0004 | 0x000b | 0x000c | 0x000d | 0x0012 | 0x0027 | 0x0028 | 0x0029 => Ok(()),
+        0x0010 if allow_null => Ok(()),
+        _ => Err(invalid_public_selector()),
+    }
+}
+
+fn validate_public_symmetric(public: &[u8], cursor: &mut usize) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0010 => Ok(()),
+        0x0006 | 0x0013 | 0x0026 => {
+            u16::unmarshal(public, cursor)?;
+            u16::unmarshal(public, cursor)?;
+            Ok(())
+        }
+        _ => Err(invalid_public_selector()),
+    }
+}
+
+fn validate_public_kdf(public: &[u8], cursor: &mut usize) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0010 => Ok(()),
+        0x0007 | 0x0020 | 0x0021 | 0x0022 => validate_public_hash(public, cursor, false),
+        _ => Err(invalid_public_selector()),
+    }
+}
 
 /// TPM2B_SENSITIVE_DATA wrapper (alias to raw TPM2B bytes container).
 pub type Tpm2bSensitiveData = Tpm2bBytes;

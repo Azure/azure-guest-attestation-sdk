@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ReadPublic and Load validate the complete, algorithm-specific TPMT_PUBLIC
+  layout while retaining the original public bytes. Empty, truncated, unsupported
+  selector and trailing-byte public areas fail locally. This is structural
+  validation, not key identity or cryptographic validation.
+
 - Sign decodes signatures only within the declared session parameter section,
   rejecting truncated or inconsistent sizes without consuming authorization bytes.
   Response authorization authentication remains a separate follow-up.
