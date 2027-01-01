@@ -210,14 +210,10 @@ pub struct CreatePrimaryResponseParameters<P = Tpm2bPublic> {
     pub creation_ticket: Vec<u8>,
     /// TPM name of the object.
     pub name: Tpm2bBytes,
-    /// Qualified name field read by this decoder.
-    pub qualified_name: Tpm2bBytes,
 }
 
 impl<P: TpmUnmarshal> CreatePrimaryResponseParameters<P> {
     fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let _param_size = u32::unmarshal(d, c)?;
-
         let out_public = P::unmarshal(d, c)?;
         let creation_data = Tpm2bBytes::unmarshal(d, c)?;
         let creation_hash = Tpm2bBytes::unmarshal(d, c)?;
@@ -232,14 +228,12 @@ impl<P: TpmUnmarshal> CreatePrimaryResponseParameters<P> {
         Tpm2bBytes::unmarshal(d, c)?;
         let creation_ticket = d[start..*c].to_vec();
         let name = Tpm2bBytes::unmarshal(d, c)?;
-        let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
         Ok(CreatePrimaryResponseParameters {
             out_public,
             creation_data,
             creation_hash,
             creation_ticket,
             name,
-            qualified_name,
         })
     }
 }
@@ -296,7 +290,22 @@ impl<P: TpmUnmarshal> CreatePrimaryResponse<P> {
         ]);
         cursor += 4;
 
-        let parameters = CreatePrimaryResponseParameters::unmarshal(bytes, &mut cursor)?;
+        let size = u32::unmarshal(bytes, &mut cursor)? as usize;
+        let parameter_bytes = bytes[cursor..].get(..size).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "CreatePrimary response parameter size exceeds buffer",
+            )
+        })?;
+        let mut parameter_cursor = 0;
+        let parameters =
+            CreatePrimaryResponseParameters::unmarshal(parameter_bytes, &mut parameter_cursor)?;
+        if parameter_cursor != size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "CreatePrimary response parameter size mismatch",
+            ));
+        }
 
         Ok(CreatePrimaryResponse {
             header,
@@ -311,10 +320,9 @@ mod tests {
     use super::*;
     use crate::types::{TPM_ST_SESSIONS, rsa_unrestricted_sign_decrypt_public};
 
-    #[test]
-    fn create_primary_response_unmarshal() {
+    fn create_primary_response_fixture() -> Vec<u8> {
         // Synthesize a minimal CreatePrimaryResponse parameter section after header.
-        // Layout: handle, paramSize, outPublic, creationData, creationHash, ticket, name, qualifiedName.
+        // Layout: handle, paramSize, outPublic, creationData, creationHash, ticket, name.
         let handle: u32 = 0x8100_0001;
         let pub_area = rsa_unrestricted_sign_decrypt_public();
         // Build the parameter area (excluding handle + paramSize) first so we can compute paramSize.
@@ -327,10 +335,7 @@ mod tests {
         // TPM_ST_CREATION, owner hierarchy, sized digest.
         let ticket = [0x80, 0x21, 0x40, 0, 0, 1, 0, 2, 0xab, 0xcd];
         param_tail.extend_from_slice(&ticket);
-        // name (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
-        // qualifiedName (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
+        Tpm2bBytes(vec![0x44, 0x55]).marshal(&mut param_tail);
 
         let param_size = param_tail.len() as u32;
         let mut params = Vec::new();
@@ -344,15 +349,61 @@ mod tests {
         response.extend_from_slice(&total_size.to_be_bytes());
         response.extend_from_slice(&0u32.to_be_bytes()); // SUCCESS
         response.extend_from_slice(&params);
+        response
+    }
 
+    #[test]
+    fn create_primary_response_unmarshal() {
+        let response = create_primary_response_fixture();
         let parsed = CreatePrimaryResponse::from_bytes(&response).expect("create primary parse");
         assert_eq!(parsed.header.tag, TPM_ST_SESSIONS);
-        assert_eq!(parsed.handles.object_handle, handle);
+        assert_eq!(parsed.handles.object_handle, 0x8100_0001);
         assert_eq!(parsed.parameters.out_public.inner.key_bits, 2048);
         assert!(parsed.parameters.creation_data.0.is_empty());
         assert!(parsed.parameters.creation_hash.0.is_empty());
-        assert_eq!(parsed.parameters.creation_ticket, ticket);
-        assert!(parsed.parameters.name.0.is_empty());
-        assert!(parsed.parameters.qualified_name.0.is_empty());
+        assert_eq!(
+            parsed.parameters.creation_ticket,
+            [0x80, 0x21, 0x40, 0, 0, 1, 0, 2, 0xab, 0xcd]
+        );
+        assert_eq!(parsed.parameters.name.0, [0x44, 0x55]);
+    }
+
+    #[test]
+    fn create_primary_response_bounds_parameters_before_authorization() {
+        let original = create_primary_response_fixture();
+        let size = u32::from_be_bytes(original[14..18].try_into().unwrap());
+        let mut valid = original.clone();
+        valid.extend_from_slice(&hex::decode("0002aabb010002ccdd").unwrap());
+        let total = valid.len() as u32;
+        valid[2..6].copy_from_slice(&total.to_be_bytes());
+        let checked = frame::Response::parse(&valid, TpmCommandCode::CreatePrimary).unwrap();
+        let parsed = CreatePrimaryResponse::<Tpm2bPublic>::decode(checked).unwrap();
+        assert_eq!(parsed.parameters.name.0, [0x44, 0x55]);
+
+        let mut missing_name = original[..original.len() - 4].to_vec();
+        missing_name[14..18].copy_from_slice(&(size - 4).to_be_bytes());
+        missing_name.extend_from_slice(&[0; 5]);
+        let total = missing_name.len() as u32;
+        missing_name[2..6].copy_from_slice(&total.to_be_bytes());
+        let mut oversized = original.clone();
+        oversized[14..18].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut trailing = original;
+        trailing.push(0xff);
+        trailing[14..18].copy_from_slice(&(size + 1).to_be_bytes());
+        let total = trailing.len() as u32;
+        trailing[2..6].copy_from_slice(&total.to_be_bytes());
+        for (response, kind) in [
+            (missing_name, io::ErrorKind::UnexpectedEof),
+            (oversized, io::ErrorKind::UnexpectedEof),
+            (trailing, io::ErrorKind::InvalidData),
+        ] {
+            let checked = frame::Response::parse(&response, TpmCommandCode::CreatePrimary).unwrap();
+            for error in [
+                CreatePrimaryResponse::from_bytes(&response).unwrap_err(),
+                CreatePrimaryResponse::<Tpm2bPublic>::decode(checked).unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), kind);
+            }
+        }
     }
 }

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CreatePrimary confines fields to the declared parameter section and no longer
+  reads the nonexistent `CreatePrimaryResponseParameters::qualified_name` field.
+  Creation evidence ends at `name`, before response authorization bytes.
+
 - Load preserves algorithm-independent public blobs rather than decoding them
   as RSA. `LoadCommandParameters::in_public` is now `Tpm2bBytes`; the high-level
   `load` API retains its existing sized-blob inputs and trailing-byte checks.
