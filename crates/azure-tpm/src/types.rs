@@ -1379,14 +1379,16 @@ impl wire::Command for ReadPublicCommand {
 
 #[derive(Debug, Clone)]
 pub struct ReadPublicResponseParameters {
-    pub out_public: Tpm2bPublic,
+    /// Original TPMT_PUBLIC payload, without the TPM2B size prefix.
+    /// Marshaling this field restores the complete TPM2B_PUBLIC encoding.
+    pub out_public: Tpm2bBytes,
     pub name: Tpm2bBytes,
     pub qualified_name: Tpm2bBytes,
 }
 
 impl TpmUnmarshal for ReadPublicResponseParameters {
     fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let out_public = Tpm2bPublic::unmarshal(d, c)?;
+        let out_public = Tpm2bBytes::unmarshal(d, c)?;
         let name = Tpm2bBytes::unmarshal(d, c)?;
         let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
         Ok(ReadPublicResponseParameters {
@@ -3760,9 +3762,18 @@ mod tests {
         response.extend_from_slice(&0u32.to_be_bytes());
         response.extend_from_slice(&body);
         let parsed = ReadPublicResponse::from_bytes(&response).expect("read public resp");
-        assert_eq!(parsed.parameters.out_public.inner.key_bits, 2048);
+        let mut public = Vec::new();
+        parsed.parameters.out_public.marshal(&mut public);
+        assert_eq!(public, pub_area.bytes());
         assert!(parsed.parameters.name.0.is_empty());
         assert!(parsed.parameters.qualified_name.0.is_empty());
+    }
+
+    #[test]
+    fn read_public_rejects_truncated_public_area() {
+        let response = hex::decode("80010000000e0000000000580023").unwrap();
+        let error = ReadPublicResponse::from_bytes(&response).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     // ==================== ECC Type Tests ====================

@@ -1724,6 +1724,43 @@ mod validation_tests {
     }
 
     #[test]
+    fn read_public_preserves_ecc_public_bytes() {
+        const PUBLIC: &str = concat!(
+            "00580023000b00040072000000100018000b00030010",
+            "00200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+            "00202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        );
+        struct ReadPublicReply;
+        impl RawTpm for ReadPublicReply {
+            fn transmit_raw(&self, command: &[u8]) -> io::Result<Vec<u8>> {
+                assert_eq!(hex::encode(command), "80010000000e0000017381000003");
+                Ok(hex::decode(format!("80010000006d00000000{PUBLIC}0003aabbcc0002ddee")).unwrap())
+            }
+        }
+        let tpm = ReadPublicReply;
+        let parsed = tpm.execute(&ReadPublicCommand::new(0x8100_0003)).unwrap();
+        let mut public = Vec::new();
+        parsed.parameters.out_public.marshal(&mut public);
+        assert_eq!(hex::encode(public), PUBLIC);
+        assert_eq!(parsed.parameters.name.0, [0xaa, 0xbb, 0xcc]);
+        assert_eq!(parsed.parameters.qualified_name.0, [0xdd, 0xee]);
+        assert_eq!(hex::encode(tpm.read_public(0x8100_0003).unwrap()), PUBLIC);
+    }
+
+    #[cfg(vtpm_tests)]
+    #[test]
+    fn vtpm_read_public_preserves_created_ecc_public_area() {
+        let tpm = crate::Tpm::open_reference_for_tests().expect("open reference TPM");
+        let created = tpm
+            .create_primary_ecc(Hierarchy::Owner, ecc_unrestricted_signing_public())
+            .expect("create ECC primary");
+        let public = tpm.read_public(created.handle);
+        tpm.flush_context(created.handle)
+            .expect("flush ECC primary");
+        assert_eq!(public.expect("read ECC public"), created.public);
+    }
+
+    #[test]
     fn authorized_commands_preserve_passwords_and_handle_order() {
         let err = ExpectedRequest("80020000001d0000015e810000030000000b400000090000000002abcd")
             .unseal(0x8100_0003, &[0xab, 0xcd])

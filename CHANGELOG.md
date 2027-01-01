@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ReadPublic preserves the original public area for RSA, ECC and other key
+  algorithms. `ReadPublicResponseParameters::out_public` is now `Tpm2bBytes`
+  rather than the RSA-only `Tpm2bPublic`; marshal it for the complete TPM2B_PUBLIC
+  encoding. `TpmCommandExt::read_public` keeps its existing byte-returning API.
+
 - Typed TPM execution via `TpmCommandExt::execute`, with `wire::Command`
   associating a request's code and response type. All supported command paths
   use typed execution, while `RawTpm` retains its byte-oriented contract.
