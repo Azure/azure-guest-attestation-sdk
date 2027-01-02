@@ -28,10 +28,10 @@ use azure_guest_attestation_sdk::tpm::attestation::{
 use azure_guest_attestation_sdk::tpm::commands::TpmCommandExt;
 use azure_guest_attestation_sdk::tpm::device::Tpm;
 use azure_guest_attestation_sdk::tpm::event_log::{self, SpecIdEvent};
-use azure_guest_attestation_sdk::tpm::types::PcrAlgorithm;
+use azure_guest_attestation_sdk::tpm::pcr;
 use base64::Engine;
 
-type PcrBank = (PcrAlgorithm, Vec<(u32, Vec<u8>)>);
+type PcrBank = (pcr::Algorithm, Vec<(u32, Vec<u8>)>);
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Azure Guest Attestation CLI", long_about = None)]
@@ -1064,11 +1064,11 @@ fn main() -> anyhow::Result<()> {
             let indices = normalize_pcrs_with_default(&pcr_index)?;
             let tpm = Tpm::open().map_err(|e| anyhow::anyhow!("Failed to open TPM: {e}"))?;
             let mut banks: Vec<PcrBank> = Vec::new();
-            let mut skipped: Vec<(PcrAlgorithm, String)> = Vec::new();
+            let mut skipped: Vec<(pcr::Algorithm, String)> = Vec::new();
             for alg in [
-                PcrAlgorithm::Sha1,
-                PcrAlgorithm::Sha256,
-                PcrAlgorithm::Sha384,
+                pcr::Algorithm::Sha1,
+                pcr::Algorithm::Sha256,
+                pcr::Algorithm::Sha384,
             ] {
                 match tpm.read_pcrs_for_alg(alg, &indices) {
                     Ok(values) if !values.is_empty() => banks.push((alg, values)),
@@ -1842,8 +1842,8 @@ fn decode_and_print_jwt(token: &str, writer: &mut dyn Write) -> anyhow::Result<(
     Ok(())
 }
 
-fn parse_algorithm_flag(value: &str) -> anyhow::Result<PcrAlgorithm> {
-    PcrAlgorithm::from_str(value).map_err(|_| {
+fn parse_algorithm_flag(value: &str) -> anyhow::Result<pcr::Algorithm> {
+    pcr::Algorithm::from_str(value).map_err(|_| {
         anyhow::anyhow!(
             "Unsupported algorithm '{}'. Expected sha1, sha256, or sha384.",
             value
@@ -1910,7 +1910,7 @@ fn write_spec_overview(writer: &mut dyn Write, spec: &SpecIdEvent) -> io::Result
     if !spec.algorithms.is_empty() {
         writeln!(writer, "  Algorithms:")?;
         for alg in &spec.algorithms {
-            let name = PcrAlgorithm::from_alg_id(alg.algorithm_id)
+            let name = pcr::Algorithm::from_alg_id(alg.algorithm_id)
                 .map(|a| a.to_string())
                 .unwrap_or_else(|| format!("0x{:04x}", alg.algorithm_id));
             writeln!(writer, "    {} (size {})", name, alg.digest_size)?;
@@ -1935,7 +1935,7 @@ fn write_event_entry(writer: &mut dyn Write, event: &event_log::Event) -> io::Re
     } else {
         for digest in &event.digests {
             let digest_hex = hex::encode(&digest.digest);
-            if let Some(alg) = PcrAlgorithm::from_alg_id(digest.alg_id) {
+            if let Some(alg) = pcr::Algorithm::from_alg_id(digest.alg_id) {
                 writeln!(writer, "    {}: {}", alg, digest_hex)?;
             } else {
                 writeln!(writer, "    alg 0x{:04x}: {}", digest.alg_id, digest_hex)?;

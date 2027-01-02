@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ReadPublic and Load validate the complete, algorithm-specific TPMT_PUBLIC
+  layout while retaining the original public bytes. Empty, truncated, unsupported
+  selector and trailing-byte public areas fail locally. This is structural
+  validation, not key identity or cryptographic validation.
+
+- Sign decodes signatures only within the declared session parameter section,
+  rejecting truncated or inconsistent sizes without consuming authorization bytes.
+  Response authorization authentication remains a separate follow-up.
+
+- CreatePrimary confines fields to the declared parameter section and no longer
+  reads the nonexistent `CreatePrimaryResponseParameters::qualified_name` field.
+  Creation evidence ends at `name`, before response authorization bytes.
+
+- Load preserves algorithm-independent public blobs rather than decoding them
+  as RSA. `LoadCommandParameters::in_public` is now `Tpm2bBytes`; the high-level
+  `load` API retains its existing sized-blob inputs and trailing-byte checks.
+
+- ReadPublic preserves the original public area for RSA, ECC and other key
+  algorithms. `ReadPublicResponseParameters::out_public` is now `Tpm2bBytes`
+  rather than the RSA-only `Tpm2bPublic`; marshal it for the complete TPM2B_PUBLIC
+  encoding. `TpmCommandExt::read_public` keeps its existing byte-returning API.
+
+- Typed TPM execution via `TpmCommandExt::execute`, with `wire::Command`
+  associating a request's code and response type. All supported command paths
+  use typed execution, while `RawTpm` retains its byte-oriented contract.
+  `wire::frame::Response` retains a length-checked, successful response header
+  and borrowed body without implying session authentication.
+  RSA and ECC primary creation share parameter encoding through
+  `CreatePrimaryCommandParameters<P>` (RSA by default), with the new
+  `wire::object::CreatePrimaryEccCommand` for ECC templates.
+
 - `tpm::UserData` validates the 64-byte user-data limit, borrows input slices or
   takes ownership of vectors, and provides NV encoding and owned readback through
   `UserData::read_from_nv`. `into_owned` detaches borrowed data when needed.
@@ -82,6 +113,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `AttestOptions::user_data` and `PlatformAttestOptions::user_data`.
 
 ### Changed
+
+- `CreatePrimaryCommandParameters<P>` debug output omits sensitive creation
+  inputs and their cached encoding for both RSA and ECC templates, including
+  when formatting parameters directly or through the RSA request.
+
+- ECC primary creation decodes the returned public area as `Tpm2bPublicEcc`,
+  retaining the ECDSA hash, curve, KDF identifier and both point coordinates
+  when returning its encoded bytes. `CreatePrimaryResponse<P>` and its
+  parameters default to the existing RSA representation; the ECC command
+  returns `CreatePrimaryResponse<Tpm2bPublicEcc>`. ECC decoding supports the
+  modeled NULL/ECDSA schemes with a NULL KDF and rejects unsupported layouts
+  or inconsistent public-area sizes instead of silently losing fields.
+
+- **Breaking:** TPM request types that use authorization now borrow it directly
+  in a private field and carry a lifetime parameter. Use their constructors
+  instead of struct literals, then `.with_authorization(Authorization::Passwords(values))`
+  or `.with_authorization(Authorization::Sessions(entries))`.
+  Constructors omit authorization; pass an explicit empty password when needed.
+  High-level operations retain their existing authorization choices, wire bytes,
+  error contracts and session cleanup. Standalone `from_bytes` decoders keep
+  their prior behavior.
+
+- TPM command implementations now check response lengths and return codes in
+  `wire::frame`, with response-code classification owned by `error`. Existing
+  error kinds, descriptions and embedded `TpmError` values are unchanged.
+
+- **Breaking:** TPM command framing moved from `helpers` to `wire::frame`,
+  under `azure_tpm` or `azure_guest_attestation_sdk::tpm`. Replace the three
+  `build_command_*` functions with `Command::new(code, handles, authorization)`
+  followed by `.to_bytes(|buf| ...)`. Pass `None` instead of `build_command_no_sessions`,
+  `Some(Authorization::Passwords(values))` for password sessions, or
+  `Some(Authorization::Sessions(entries))` for existing sessions.
+  `SessionEntry` moved to `wire::frame` with unchanged fields. The
+  `build_header_*` and `finalize_size` functions were removed; `Command`
+  handles those steps internally. Wire bytes are unchanged, including
+  empty nonces and explicitly empty authorization lists. `Debug` redacts
+  password and authorization bytes.
+
+- **Breaking:** `TPM2_PCR_Read` wire types moved out of `azure_tpm::types`
+  and `types::command_prelude` without aliases. Import them from
+  `azure_tpm::wire::pcr` or `azure_guest_attestation_sdk::tpm::wire::pcr`.
+  The new names also appear in derived `Debug` output.
+
+  | Old name | New name |
+  | --- | --- |
+  | `PcrReadCommand` | `ReadCommand` (`pcr_select` replaces `parameters.pcr_select`; no stored header or `handle_values()`) |
+  | `PcrReadCommandHandles` | Removed; `ReadCommand::to_bytes()` frames the command without handles. |
+  | `PcrReadCommandParameters` | Pass the selection list directly to `ReadCommand::new`. |
+  | `PcrReadResponse` | `ReadResponse` |
+  | `PcrReadResponseParameters` | `ReadResponseParameters` |
+
+  Replace `types::{PcrAlgorithm, PcrSelection, PcrSelectionList}` with
+  `pcr::{Algorithm, Selection, SelectionList}` under `azure_tpm` or
+  `azure_guest_attestation_sdk::tpm`. `PcrSelectionList` is no longer in
+  `types::command_prelude`. Selection behavior and `TpmCommandExt` calls
+  are unchanged.
+
+- **Breaking:** Import these messages directly from `wire` instead of
+  `types` or `types::command_prelude`. Names are unchanged. Paths are
+  relative to `azure_tpm` or `azure_guest_attestation_sdk::tpm`.
+
+  | Items | New module |
+  | --- | --- |
+  | `PolicyPcrCommand`, `PolicyPcrCommandHandles`, `PolicyPcrCommandParameters` | `wire::session` |
+  | `QuoteCommand*`, `QuoteResponse*`, `ParsedQuoteAttest`, `parse_quote_attestation` | `wire::attestation` |
+  | `CreatePrimaryCommand*`, `CreatePrimaryResponse*` | `wire::object` |
+
+  When releasing the SDK, set its minimum `azure-tpm` dependency to the
+  first version shipping these modules.
 
 - **Breaking:** `tpm::attestation::get_user_data_nv` now returns
   `io::Result<Option<UserData<'static>>>` instead of

@@ -37,7 +37,7 @@ use azure_guest_attestation_sdk::tpm::attestation;
 use azure_guest_attestation_sdk::tpm::commands::TpmCommandExt;
 use azure_guest_attestation_sdk::tpm::device::Tpm;
 use azure_guest_attestation_sdk::tpm::event_log;
-use azure_guest_attestation_sdk::tpm::types::PcrAlgorithm;
+use azure_guest_attestation_sdk::tpm::pcr;
 use azure_guest_attestation_sdk::{AttestOptions, AttestationClient, Provider};
 
 // ---------------------------------------------------------------------------
@@ -552,9 +552,9 @@ async fn api_pcrs(params: axum::extract::Query<PcrParams>) -> Json<ApiResponse> 
         let mut errors = Vec::new();
 
         for alg in [
-            PcrAlgorithm::Sha1,
-            PcrAlgorithm::Sha256,
-            PcrAlgorithm::Sha384,
+            pcr::Algorithm::Sha1,
+            pcr::Algorithm::Sha256,
+            pcr::Algorithm::Sha384,
         ] {
             match tpm.read_pcrs_for_alg(alg, &indices) {
                 Ok(values) if !values.is_empty() => {
@@ -612,7 +612,7 @@ async fn api_event_log() -> Json<ApiResponse> {
             .map(|evt| {
                 // Pick the first digest (usually SHA-256) for display
                 let digest_hex = evt
-                    .digest_for_algorithm(PcrAlgorithm::Sha256)
+                    .digest_for_algorithm(pcr::Algorithm::Sha256)
                     .or_else(|| evt.digests.first().map(|d| d.digest.as_slice()))
                     .map(hex::encode)
                     .unwrap_or_default();
@@ -627,7 +627,7 @@ async fn api_event_log() -> Json<ApiResponse> {
             .collect();
 
         // Replay PCR values
-        let replayed = event_log::replay_pcrs(&parsed.events, PcrAlgorithm::Sha256);
+        let replayed = event_log::replay_pcrs(&parsed.events, pcr::Algorithm::Sha256);
         let pcr_replay: serde_json::Map<String, serde_json::Value> = replayed
             .iter()
             .map(|(idx, digest)| {
@@ -705,7 +705,7 @@ async fn api_verify_pcrs() -> Json<ApiResponse> {
         };
 
         // 2. Replay PCR values from event log
-        let replayed = event_log::replay_pcrs(&parsed.events, PcrAlgorithm::Sha256);
+        let replayed = event_log::replay_pcrs(&parsed.events, pcr::Algorithm::Sha256);
 
         // 3. Read live PCR values from TPM
         let tpm = match Tpm::open() {
@@ -714,7 +714,7 @@ async fn api_verify_pcrs() -> Json<ApiResponse> {
         };
 
         let pcr_indices: Vec<u32> = replayed.keys().copied().collect();
-        let live_pcrs = match tpm.read_pcrs_for_alg(PcrAlgorithm::Sha256, &pcr_indices) {
+        let live_pcrs = match tpm.read_pcrs_for_alg(pcr::Algorithm::Sha256, &pcr_indices) {
             Ok(v) => v,
             Err(e) => return ApiResponse::err(format!("Failed to read TPM PCR values: {e}")),
         };

@@ -24,6 +24,20 @@
 //!     Ok(())
 //! }
 //! ```
+//!
+//! Use [`pcr`] for PCR selections and [`wire`] for command and response bytes.
+//! For example, encode a request and decode a saved response without a device:
+//!
+//! ```
+//! use azure_guest_attestation_sdk::tpm::{pcr, wire};
+//!
+//! let selection = pcr::SelectionList::from_pcrs(&[0, 7]);
+//! let request = wire::pcr::ReadCommand::new(selection).to_bytes();
+//!
+//! fn update_counter(response: &[u8]) -> std::io::Result<u32> {
+//!     Ok(wire::pcr::ReadResponse::from_bytes(response)?.parameters.update_counter)
+//! }
+//! ```
 
 // Re-export sub-modules from the azure-tpm crate so that existing
 // `azure_guest_attestation_sdk::tpm::commands::*` paths keep working.
@@ -32,7 +46,9 @@ pub use azure_tpm::device;
 pub use azure_tpm::error;
 pub use azure_tpm::event_log;
 pub use azure_tpm::helpers;
+pub use azure_tpm::pcr;
 pub use azure_tpm::types;
+pub use azure_tpm::wire;
 
 /// Azure CVM-specific attestation operations built on top of [`azure_tpm`] TPM
 /// primitives: AK management, PCR quotes, ephemeral keys, ECC signing,

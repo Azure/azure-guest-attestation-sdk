@@ -168,10 +168,14 @@ RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps
 ### 2.7 Coverage (Linux only)
 
 ```bash
-RUSTFLAGS="--cfg vtpm_tests" cargo llvm-cov --workspace \
+RUSTFLAGS="--cfg vtpm_tests" cargo llvm-cov nextest --workspace \
   --ignore-filename-regex '(src/lib\.rs|azure-guest-attest/src/main\.rs)$' \
   --fail-under-lines 60
 ```
+
+Reference-TPM coverage uses nextest to isolate each test in its own process.
+The harness lock serializes individual commands, not complete transient-object
+lifetimes, so parallel tests in one process can exhaust the shared TPM's slots.
 
 ### 2.8 Miri (Linux only, non-blocking)
 

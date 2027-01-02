@@ -12,7 +12,9 @@
 //! - **Commands** ([`commands`]): High-level TPM command implementations via [`TpmCommandExt`]
 //! - **Types** ([`types`]): TPM 2.0 data structures and marshaling
 //! - **PCRs** ([`pcr`]): PCR bank algorithms and selections
-//! - **Helpers** ([`helpers`]): Internal utilities for command building
+//! - **Wire messages** ([`wire`]): PCR reads, session policies, quotes and primary object creation
+//! - **Errors** ([`error`]): TPM errors and response-code classification
+//! - **Helpers** ([`helpers`]): Compatibility error extraction and diagnostic formatting
 //! - **Event log** ([`event_log`]): TCG event log parsing
 //!
 //! # Architecture
@@ -61,11 +63,12 @@ pub mod device;
 pub mod error;
 /// TCG event log parsing.
 pub mod event_log;
-/// Internal utilities for command building.
+/// Compatibility error extraction and diagnostic formatting.
 pub mod helpers;
 pub mod pcr;
 /// TPM 2.0 data structures and marshaling.
 pub mod types;
+pub mod wire;
 
 pub use commands::TpmCommandExt;
 pub use device::{RawTpm, Tpm};

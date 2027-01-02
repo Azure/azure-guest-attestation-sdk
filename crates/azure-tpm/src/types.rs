@@ -11,13 +11,10 @@
 
 // Command structs now mirror the TPM wire format as (header, handles, parameters)
 // to make command construction and parsing more explicit.
+use crate::wire::{self, frame};
 use bitfield_struct::bitfield;
 use std::io;
 use std::sync::OnceLock;
-
-pub use crate::pcr::{
-    Algorithm as PcrAlgorithm, Selection as PcrSelection, SelectionList as PcrSelectionList,
-};
 
 pub const TPM_ST_NO_SESSIONS: u16 = 0x8001;
 pub const TPM_ST_SESSIONS: u16 = 0x8002;
@@ -269,149 +266,14 @@ macro_rules! define_handle_struct {
     };
 }
 
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommandHandles {
-    pub hierarchy: Hierarchy,
-}
-
-impl CreatePrimaryCommandHandles {
-    pub fn to_array(&self) -> [u32; 1] {
-        [self.hierarchy.handle()]
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommandParameters {
-    pub in_sensitive: Tpm2bSensitiveCreate,
-    pub in_public: Tpm2bPublic,
-    pub outside_info: Tpm2bBytes,
-    pub creation_pcr: PcrSelectionList,
-}
-
-impl TpmMarshal for CreatePrimaryCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.in_sensitive.marshal(buf);
-        self.in_public.marshal(buf);
-        self.outside_info.marshal(buf);
-        self.creation_pcr.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryCommand {
-    pub header: TpmCommandHeader,
-    pub handles: CreatePrimaryCommandHandles,
-    pub parameters: CreatePrimaryCommandParameters,
-}
-
-impl CreatePrimaryCommand {
-    pub fn new(hierarchy: Hierarchy, parameters: CreatePrimaryCommandParameters) -> Self {
-        Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::CreatePrimary),
-            handles: CreatePrimaryCommandHandles { hierarchy },
-            parameters,
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 1] {
-        self.handles.to_array()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponseHandles {
-    pub object_handle: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponseParameters {
-    pub out_public: Tpm2bPublic,
-    pub creation_data: Tpm2bBytes,
-    pub creation_hash: Tpm2bBytes,
-    pub creation_ticket: Vec<u8>,
-    pub name: Tpm2bBytes,
-    pub qualified_name: Tpm2bBytes,
-}
-
-impl CreatePrimaryResponseParameters {
-    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let _param_size = u32::unmarshal(d, c)?;
-
-        let out_public = Tpm2bPublic::unmarshal(d, c)?;
-        let creation_data = Tpm2bBytes::unmarshal(d, c)?;
-        let creation_hash = Tpm2bBytes::unmarshal(d, c)?;
-        if *c + 2 + 4 > d.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "ticket header",
-            ));
-        }
-        let start = *c;
-        *c += 2 + 4;
-        let digest = Tpm2bBytes::unmarshal(d, c)?;
-        let ticket_slice = &d[start..start + 2 + 4 + 2 + digest.0.len()];
-        let creation_ticket = ticket_slice.to_vec();
-        let name = Tpm2bBytes::unmarshal(d, c)?;
-        let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
-        Ok(CreatePrimaryResponseParameters {
-            out_public,
-            creation_data,
-            creation_hash,
-            creation_ticket,
-            name,
-            qualified_name,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct CreatePrimaryResponse {
-    pub header: TpmResponseHeader,
-    pub handles: CreatePrimaryResponseHandles,
-    pub parameters: CreatePrimaryResponseParameters,
-}
-
-impl CreatePrimaryResponse {
-    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
-        if header.return_code != 0 {
-            return Err(io::Error::other(format!(
-                "CreatePrimary returned error 0x{:08x}",
-                header.return_code
-            )));
-        }
-        if cursor + 4 > bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "CreatePrimary response missing object handle",
-            ));
-        }
-        let object_handle = u32::from_be_bytes([
-            bytes[cursor],
-            bytes[cursor + 1],
-            bytes[cursor + 2],
-            bytes[cursor + 3],
-        ]);
-        cursor += 4;
-
-        let mut param_cursor = cursor;
-        let parameters = CreatePrimaryResponseParameters::unmarshal(bytes, &mut param_cursor)?;
-
-        Ok(CreatePrimaryResponse {
-            header,
-            handles: CreatePrimaryResponseHandles { object_handle },
-            parameters,
-        })
-    }
-}
-
 // TPM2_Load --------------------------------------------------------------
 define_handle_struct!(LoadCommandHandles { parent_handle });
 
 #[derive(Debug, Clone)]
 pub struct LoadCommandParameters {
     pub in_private: Tpm2bPrivate,
-    pub in_public: Tpm2bPublic,
+    /// Original TPMT_PUBLIC payload; marshaling adds the TPM2B size prefix.
+    pub in_public: Tpm2bBytes,
 }
 
 impl TpmMarshal for LoadCommandParameters {
@@ -422,23 +284,49 @@ impl TpmMarshal for LoadCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct LoadCommand {
+pub struct LoadCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: LoadCommandHandles,
     pub parameters: LoadCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl LoadCommand {
+impl<'a> LoadCommand<'a> {
     pub fn new(parent_handle: u32, parameters: LoadCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Load),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: LoadCommandHandles { parent_handle },
             parameters,
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for LoadCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::Load;
+    type Response = LoadResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        LoadResponse::decode(response)
     }
 }
 
@@ -465,13 +353,31 @@ pub struct LoadResponse {
 
 impl LoadResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "Load returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Load short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if cursor + 4 > bytes.len() {
             return Err(io::Error::new(
@@ -520,103 +426,6 @@ impl LoadResponse {
     }
 }
 
-define_handle_struct!(QuoteCommandHandles { sign_handle });
-
-#[derive(Debug, Clone)]
-pub struct QuoteCommandParameters {
-    pub qualifying_data: Tpm2bBytes,
-    pub scheme: TpmtSigScheme,
-    pub pcr_selection: PcrSelectionList,
-}
-
-impl TpmMarshal for QuoteCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.qualifying_data.marshal(buf);
-        self.scheme.marshal(buf);
-        self.pcr_selection.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct QuoteCommand {
-    pub header: TpmCommandHeader,
-    pub handles: QuoteCommandHandles,
-    pub parameters: QuoteCommandParameters,
-}
-
-impl QuoteCommand {
-    pub fn new(sign_handle: u32, parameters: QuoteCommandParameters) -> Self {
-        Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Quote),
-            handles: QuoteCommandHandles { sign_handle },
-            parameters,
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 1] {
-        self.handles.to_array()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct QuoteResponseParameters {
-    pub attest: Vec<u8>,
-    pub signature: TpmtSignature,
-}
-
-impl TpmUnmarshal for QuoteResponseParameters {
-    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let attest = Tpm2bAttest::unmarshal(d, c)?.0;
-        let signature = TpmtSignature::unmarshal(d, c)?;
-        Ok(QuoteResponseParameters { attest, signature })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct QuoteResponse {
-    pub header: TpmResponseHeader,
-    pub parameters: QuoteResponseParameters,
-}
-
-impl QuoteResponse {
-    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
-        if header.return_code != 0 {
-            return Err(io::Error::other(format!(
-                "Quote returned error 0x{:08x}",
-                header.return_code
-            )));
-        }
-
-        let mut param_start = cursor;
-        let mut param_size = None;
-        if header.has_sessions() {
-            let size = u32::unmarshal(bytes, &mut cursor)? as usize;
-            if cursor + size > bytes.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "Quote response parameter size exceeds buffer",
-                ));
-            }
-            param_start = cursor;
-            param_size = Some(size);
-        }
-
-        let mut param_cursor = cursor;
-        let parameters = QuoteResponseParameters::unmarshal(bytes, &mut param_cursor)?;
-        if let Some(size) = param_size {
-            if param_cursor - param_start != size {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Quote response parameter size mismatch",
-                ));
-            }
-        }
-
-        Ok(QuoteResponse { header, parameters })
-    }
-}
-
 // CERTIFY command ---------------------------------------------------------
 define_handle_struct!(CertifyCommandHandles {
     object_handle,
@@ -637,16 +446,18 @@ impl TpmMarshal for CertifyCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct CertifyCommand {
+pub struct CertifyCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: CertifyCommandHandles,
     pub parameters: CertifyCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl CertifyCommand {
+impl<'a> CertifyCommand<'a> {
     pub fn new(object_handle: u32, sign_handle: u32, parameters: CertifyCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Certify),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: CertifyCommandHandles {
                 object_handle,
                 sign_handle,
@@ -655,8 +466,32 @@ impl CertifyCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for CertifyCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::Certify;
+    type Response = CertifyResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        CertifyResponse::decode(response)
     }
 }
 
@@ -685,13 +520,31 @@ pub struct CertifyResponse {
 
 impl CertifyResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "Certify returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Certify short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -755,7 +608,7 @@ pub struct StartAuthSessionCommand {
 impl StartAuthSessionCommand {
     pub fn new(tpm_key: u32, bind: u32, parameters: StartAuthSessionCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::StartAuthSession),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: StartAuthSessionCommandHandles { tpm_key, bind },
             parameters,
         }
@@ -763,6 +616,20 @@ impl StartAuthSessionCommand {
 
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for StartAuthSessionCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::StartAuthSession;
+    type Response = StartAuthSessionResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        StartAuthSessionResponse::decode(response)
     }
 }
 
@@ -792,13 +659,32 @@ pub struct StartAuthSessionResponse {
 
 impl StartAuthSessionResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "StartAuthSession returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "StartAuthSession short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
+
         if cursor + 4 > bytes.len() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -846,43 +732,6 @@ impl StartAuthSessionResponse {
     }
 }
 
-// PolicyPCR ----------------------------------------------------------------
-define_handle_struct!(PolicyPcrCommandHandles { session_handle });
-
-#[derive(Debug, Clone)]
-pub struct PolicyPcrCommandParameters {
-    pub pcr_digest: Tpm2bBytes, // often empty
-    pub pcr_selection: PcrSelectionList,
-}
-
-impl TpmMarshal for PolicyPcrCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.pcr_digest.marshal(buf);
-        self.pcr_selection.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PolicyPcrCommand {
-    pub header: TpmCommandHeader,
-    pub handles: PolicyPcrCommandHandles,
-    pub parameters: PolicyPcrCommandParameters,
-}
-
-impl PolicyPcrCommand {
-    pub fn new(session_handle: u32, parameters: PolicyPcrCommandParameters) -> Self {
-        Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PolicyPCR),
-            handles: PolicyPcrCommandHandles { session_handle },
-            parameters,
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 1] {
-        self.handles.to_array()
-    }
-}
-
 // PolicyGetDigest ----------------------------------------------------------
 define_handle_struct!(PolicyGetDigestCommandHandles { session_handle });
 
@@ -903,7 +752,7 @@ pub struct PolicyGetDigestCommand {
 impl PolicyGetDigestCommand {
     pub fn new(session_handle: u32) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PolicyGetDigest),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: PolicyGetDigestCommandHandles { session_handle },
             parameters: PolicyGetDigestCommandParameters,
         }
@@ -911,6 +760,20 @@ impl PolicyGetDigestCommand {
 
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for PolicyGetDigestCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::PolicyGetDigest;
+    type Response = PolicyGetDigestResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        PolicyGetDigestResponse::decode(response)
     }
 }
 
@@ -936,13 +799,31 @@ pub struct PolicyGetDigestResponse {
 
 impl PolicyGetDigestResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "PolicyGetDigest returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "PolicyGetDigest short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -1035,7 +916,7 @@ pub struct FlushContextCommand {
 impl FlushContextCommand {
     pub fn new(flush_handle: u32) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::FlushContext),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: FlushContextCommandHandles { flush_handle },
             parameters: FlushContextCommandParameters,
         }
@@ -1043,6 +924,20 @@ impl FlushContextCommand {
 
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for FlushContextCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::FlushContext;
+    type Response = ();
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(_response: frame::Response<'_>) -> io::Result<Self::Response> {
+        Ok(())
     }
 }
 
@@ -1064,16 +959,18 @@ impl TpmMarshal for EvictControlCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct EvictControlCommand {
+pub struct EvictControlCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: EvictControlCommandHandles,
     pub parameters: EvictControlCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl EvictControlCommand {
+impl<'a> EvictControlCommand<'a> {
     pub fn new(auth_handle: u32, object_handle: u32, persistent_handle: u32) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::EvictControl),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: EvictControlCommandHandles {
                 auth_handle,
                 object_handle,
@@ -1082,8 +979,32 @@ impl EvictControlCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for EvictControlCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::EvictControl;
+    type Response = EvictControlResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        EvictControlResponse::decode(response)
     }
 }
 
@@ -1104,13 +1025,25 @@ pub struct EvictControlResponse {
 
 impl EvictControlResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "EvictControl returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -1153,23 +1086,49 @@ impl TpmMarshal for RsaDecryptCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct RsaDecryptCommand {
+pub struct RsaDecryptCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: RsaDecryptCommandHandles,
     pub parameters: RsaDecryptCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl RsaDecryptCommand {
+impl<'a> RsaDecryptCommand<'a> {
     pub fn new(key_handle: u32, parameters: RsaDecryptCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::RsaDecrypt),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: RsaDecryptCommandHandles { key_handle },
             parameters,
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for RsaDecryptCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::RsaDecrypt;
+    type Response = RsaDecryptResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        RsaDecryptResponse::decode(response)
     }
 }
 
@@ -1193,13 +1152,25 @@ pub struct RsaDecryptResponse {
 
 impl RsaDecryptResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "RsaDecrypt returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -1241,23 +1212,49 @@ impl TpmMarshal for UnsealCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct UnsealCommand {
+pub struct UnsealCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: UnsealCommandHandles,
     pub parameters: UnsealCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl UnsealCommand {
+impl<'a> UnsealCommand<'a> {
     pub fn new(item_handle: u32) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Unseal),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: UnsealCommandHandles { item_handle },
             parameters: UnsealCommandParameters,
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for UnsealCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::Unseal;
+    type Response = UnsealResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        UnsealResponse::decode(response)
     }
 }
 
@@ -1281,13 +1278,31 @@ pub struct UnsealResponse {
 
 impl UnsealResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "Unseal returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Unseal short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -1338,7 +1353,7 @@ pub struct ReadPublicCommand {
 impl ReadPublicCommand {
     pub fn new(object_handle: u32) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::ReadPublic),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: ReadPublicCommandHandles { object_handle },
             parameters: ReadPublicCommandParameters,
         }
@@ -1349,16 +1364,33 @@ impl ReadPublicCommand {
     }
 }
 
+impl wire::Command for ReadPublicCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::ReadPublic;
+    type Response = ReadPublicResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        ReadPublicResponse::decode(response)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReadPublicResponseParameters {
-    pub out_public: Tpm2bPublic,
+    /// Original TPMT_PUBLIC payload, without the TPM2B size prefix.
+    /// Marshaling this field restores the complete TPM2B_PUBLIC encoding.
+    pub out_public: Tpm2bBytes,
     pub name: Tpm2bBytes,
     pub qualified_name: Tpm2bBytes,
 }
 
 impl TpmUnmarshal for ReadPublicResponseParameters {
     fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let out_public = Tpm2bPublic::unmarshal(d, c)?;
+        let out_public = Tpm2bBytes::unmarshal(d, c)?;
+        validate_public_area(&out_public.0)?;
         let name = Tpm2bBytes::unmarshal(d, c)?;
         let qualified_name = Tpm2bBytes::unmarshal(d, c)?;
         Ok(ReadPublicResponseParameters {
@@ -1377,13 +1409,31 @@ pub struct ReadPublicResponse {
 
 impl ReadPublicResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "ReadPublic returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "ReadPublic short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -1548,6 +1598,111 @@ impl TpmMarshal for Tpm2bBytes {
 
 /// TPM2B_PRIVATE wrapper (alias to raw TPM2B bytes container).
 pub type Tpm2bPrivate = Tpm2bBytes;
+
+/// Validate the complete TPMT_PUBLIC layout without re-encoding its bytes.
+pub(crate) fn validate_public_area(public: &[u8]) -> io::Result<()> {
+    let mut cursor = 0;
+    let type_alg = u16::unmarshal(public, &mut cursor)?;
+    validate_public_hash(public, &mut cursor, true)?;
+    u32::unmarshal(public, &mut cursor)?; // objectAttributes
+    Tpm2bBytes::unmarshal(public, &mut cursor)?; // authPolicy
+    match type_alg {
+        0x0001 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 | 0x0015 => {} // NULL, RSAES
+                0x0014 | 0x0016 | 0x0017 => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            u16::unmarshal(public, &mut cursor)?; // keyBits
+            u32::unmarshal(public, &mut cursor)?; // exponent
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        0x0023 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 => {}
+                0x0018 | 0x0019 | 0x001b | 0x001c | 0x001d => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                }
+                0x001a => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                    u16::unmarshal(public, &mut cursor)?; // ECDAA count
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            u16::unmarshal(public, &mut cursor)?; // curveID
+            validate_public_kdf(public, &mut cursor)?;
+            TpmsEccPoint::unmarshal(public, &mut cursor)?;
+        }
+        0x0008 => {
+            match u16::unmarshal(public, &mut cursor)? {
+                0x0010 => {}
+                0x0005 => validate_public_hash(public, &mut cursor, false)?,
+                0x000a => {
+                    validate_public_hash(public, &mut cursor, false)?;
+                    if !matches!(
+                        u16::unmarshal(public, &mut cursor)?,
+                        0x0007 | 0x0020 | 0x0021 | 0x0022
+                    ) {
+                        return Err(invalid_public_selector());
+                    }
+                }
+                _ => return Err(invalid_public_selector()),
+            }
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        0x0025 => {
+            validate_public_symmetric(public, &mut cursor)?;
+            Tpm2bBytes::unmarshal(public, &mut cursor)?;
+        }
+        _ => return Err(invalid_public_selector()),
+    }
+    if cursor != public.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "TPMT_PUBLIC has trailing bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_public_selector() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "unsupported TPMT_PUBLIC algorithm selector",
+    )
+}
+
+fn validate_public_hash(public: &[u8], cursor: &mut usize, allow_null: bool) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0004 | 0x000b | 0x000c | 0x000d | 0x0012 | 0x0027 | 0x0028 | 0x0029 => Ok(()),
+        0x0010 if allow_null => Ok(()),
+        _ => Err(invalid_public_selector()),
+    }
+}
+
+fn validate_public_symmetric(public: &[u8], cursor: &mut usize) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0010 => Ok(()),
+        0x0006 | 0x0013 | 0x0026 => {
+            u16::unmarshal(public, cursor)?;
+            u16::unmarshal(public, cursor)?;
+            Ok(())
+        }
+        _ => Err(invalid_public_selector()),
+    }
+}
+
+fn validate_public_kdf(public: &[u8], cursor: &mut usize) -> io::Result<()> {
+    match u16::unmarshal(public, cursor)? {
+        0x0010 => Ok(()),
+        0x0007 | 0x0020 | 0x0021 | 0x0022 => validate_public_hash(public, cursor, false),
+        _ => Err(invalid_public_selector()),
+    }
+}
 
 /// TPM2B_SENSITIVE_DATA wrapper (alias to raw TPM2B bytes container).
 pub type Tpm2bSensitiveData = Tpm2bBytes;
@@ -1805,8 +1960,9 @@ pub struct TpmtPublicEcc {
     pub auth_policy: Tpm2bBytes,
     pub symmetric: SymDefObject,
     pub scheme: EccScheme,
-    pub curve_id: u16,   // TPM_ECC_NIST_P256 = 0x0003
-    pub kdf_scheme: u16, // typically TPM_ALG_NULL
+    pub curve_id: u16, // TPM_ECC_NIST_P256 = 0x0003
+    /// KDF identifier; decoding currently supports only TPM_ALG_NULL.
+    pub kdf_scheme: u16,
     pub unique: TpmsEccPoint,
 }
 
@@ -1831,6 +1987,19 @@ impl TpmMarshal for EccScheme {
     }
 }
 
+impl TpmUnmarshal for EccScheme {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        match u16::unmarshal(d, c)? {
+            0x0010 => Ok(Self::Null),
+            ALG_ECDSA => Ok(Self::Ecdsa(u16::unmarshal(d, c)?)),
+            scheme => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsupported ECC scheme 0x{scheme:04x}"),
+            )),
+        }
+    }
+}
+
 impl TpmMarshal for TpmtPublicEcc {
     fn marshal(&self, buf: &mut Vec<u8>) {
         self.type_alg.marshal(buf);
@@ -1845,7 +2014,64 @@ impl TpmMarshal for TpmtPublicEcc {
     }
 }
 
+impl TpmUnmarshal for TpmtPublicEcc {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        let type_alg = u16::unmarshal(d, c)?;
+        if type_alg != ALG_ECC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected ECC public type",
+            ));
+        }
+        let name_alg = u16::unmarshal(d, c)?;
+        let object_attributes = u32::unmarshal(d, c)?;
+        let auth_policy = Tpm2bBytes::unmarshal(d, c)?;
+        let symmetric = SymDefObject::unmarshal(d, c)?;
+        let scheme = EccScheme::unmarshal(d, c)?;
+        let curve_id = u16::unmarshal(d, c)?;
+        let kdf_scheme = u16::unmarshal(d, c)?;
+        if kdf_scheme != 0x0010 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsupported ECC KDF scheme 0x{kdf_scheme:04x}"),
+            ));
+        }
+        let unique = TpmsEccPoint::unmarshal(d, c)?;
+        Ok(Self {
+            type_alg,
+            name_alg,
+            object_attributes,
+            auth_policy,
+            symmetric,
+            scheme,
+            curve_id,
+            kdf_scheme,
+            unique,
+        })
+    }
+}
+
 pub type Tpm2bPublicEcc = Tpm2b<TpmtPublicEcc>;
+
+impl TpmUnmarshal for Tpm2bPublicEcc {
+    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
+        let size = usize::from(u16::unmarshal(d, c)?);
+        let public = d
+            .get(*c..)
+            .and_then(|remaining| remaining.get(..size))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "ECC public size"))?;
+        let mut inner_cursor = 0;
+        let inner = TpmtPublicEcc::unmarshal(public, &mut inner_cursor)?;
+        if inner_cursor != public.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ECC public size mismatch",
+            ));
+        }
+        *c += size;
+        Ok(Self::new(inner))
+    }
+}
 
 /// Unrestricted signing ECC P-256 template: fixedTPM|fixedParent|sensitiveDataOrigin|userWithAuth|sign
 pub fn ecc_unrestricted_signing_public() -> Tpm2bPublicEcc {
@@ -2209,7 +2435,7 @@ pub struct NvReadPublicCommand {
 impl NvReadPublicCommand {
     pub fn new(nv_index: u32) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::NvReadPublic),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvReadPublicCommandHandles,
             parameters: NvReadPublicCommandParameters { nv_index },
         }
@@ -2217,6 +2443,20 @@ impl NvReadPublicCommand {
 
     pub fn handle_values(&self) -> [u32; 0] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvReadPublicCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::NvReadPublic;
+    type Response = NvReadPublicResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvReadPublicResponse::decode(response)
     }
 }
 
@@ -2284,13 +2524,31 @@ pub struct NvReadPublicResponse {
 
 impl NvReadPublicResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvReadPublic returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        if body.len() < 4 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "NvReadPublic short response",
+            ));
+        }
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -2341,16 +2599,18 @@ impl TpmMarshal for NvReadCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvReadCommand {
+pub struct NvReadCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvReadCommandHandles,
     pub parameters: NvReadCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvReadCommand {
+impl<'a> NvReadCommand<'a> {
     pub fn new(auth_handle: u32, nv_index: u32, parameters: NvReadCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvRead),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvReadCommandHandles {
                 auth_handle,
                 nv_index,
@@ -2359,8 +2619,32 @@ impl NvReadCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvReadCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvRead;
+    type Response = NvReadResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvReadResponse::decode(response)
     }
 }
 
@@ -2384,13 +2668,25 @@ pub struct NvReadResponse {
 
 impl NvReadResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvRead returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         let mut param_start = cursor;
         let mut param_size = None;
@@ -2440,16 +2736,18 @@ impl TpmMarshal for NvWriteCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvWriteCommand {
+pub struct NvWriteCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvWriteCommandHandles,
     pub parameters: NvWriteCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvWriteCommand {
+impl<'a> NvWriteCommand<'a> {
     pub fn new(auth_handle: u32, nv_index: u32, parameters: NvWriteCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvWrite),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvWriteCommandHandles {
                 auth_handle,
                 nv_index,
@@ -2458,8 +2756,32 @@ impl NvWriteCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvWriteCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvWrite;
+    type Response = NvWriteResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvWriteResponse::decode(response)
     }
 }
 
@@ -2480,13 +2802,25 @@ pub struct NvWriteResponse {
 
 impl NvWriteResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvWrite returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -2521,23 +2855,49 @@ impl TpmMarshal for NvDefineSpaceCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvDefineSpaceCommand {
+pub struct NvDefineSpaceCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvDefineSpaceCommandHandles,
     pub parameters: NvDefineSpaceCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvDefineSpaceCommand {
+impl<'a> NvDefineSpaceCommand<'a> {
     pub fn new(auth_handle: u32, parameters: NvDefineSpaceCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvDefineSpace),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvDefineSpaceCommandHandles { auth_handle },
             parameters,
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvDefineSpaceCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvDefineSpace;
+    type Response = NvDefineSpaceResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvDefineSpaceResponse::decode(response)
     }
 }
 
@@ -2558,13 +2918,25 @@ pub struct NvDefineSpaceResponse {
 
 impl NvDefineSpaceResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvDefineSpace returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -2596,16 +2968,18 @@ impl TpmMarshal for NvUndefineSpaceCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvUndefineSpaceCommand {
+pub struct NvUndefineSpaceCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvUndefineSpaceCommandHandles,
     pub parameters: NvUndefineSpaceCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvUndefineSpaceCommand {
+impl<'a> NvUndefineSpaceCommand<'a> {
     pub fn new(auth_handle: u32, nv_index: u32) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvUndefineSpace),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvUndefineSpaceCommandHandles {
                 auth_handle,
                 nv_index,
@@ -2614,8 +2988,32 @@ impl NvUndefineSpaceCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvUndefineSpaceCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvUndefineSpace;
+    type Response = NvUndefineSpaceResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvUndefineSpaceResponse::decode(response)
     }
 }
 
@@ -2636,13 +3034,25 @@ pub struct NvUndefineSpaceResponse {
 
 impl NvUndefineSpaceResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvUndefineSpace returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -2679,16 +3089,18 @@ impl TpmMarshal for NvExtendCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvExtendCommand {
+pub struct NvExtendCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvExtendCommandHandles,
     pub parameters: NvExtendCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvExtendCommand {
+impl<'a> NvExtendCommand<'a> {
     pub fn new(auth_handle: u32, nv_index: u32, data: Vec<u8>) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvExtend),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvExtendCommandHandles {
                 auth_handle,
                 nv_index,
@@ -2699,8 +3111,32 @@ impl NvExtendCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 2] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvExtendCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvExtend;
+    type Response = NvExtendResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvExtendResponse::decode(response)
     }
 }
 
@@ -2721,13 +3157,25 @@ pub struct NvExtendResponse {
 
 impl NvExtendResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvExtend returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -2771,13 +3219,14 @@ impl TpmMarshal for NvCertifyCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct NvCertifyCommand {
+pub struct NvCertifyCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: NvCertifyCommandHandles,
     pub parameters: NvCertifyCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl NvCertifyCommand {
+impl<'a> NvCertifyCommand<'a> {
     pub fn new(
         sign_handle: u32,
         auth_handle: u32,
@@ -2787,7 +3236,8 @@ impl NvCertifyCommand {
         offset: u16,
     ) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::NvCertify),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: NvCertifyCommandHandles {
                 sign_handle,
                 auth_handle,
@@ -2802,8 +3252,32 @@ impl NvCertifyCommand {
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 3] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for NvCertifyCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::NvCertify;
+    type Response = NvCertifyResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        NvCertifyResponse::decode(response)
     }
 }
 
@@ -2842,13 +3316,25 @@ pub struct NvCertifyResponse {
 
 impl NvCertifyResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "NvCertify returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         if header.has_sessions() {
             let param_size = u32::unmarshal(bytes, &mut cursor)? as usize;
@@ -2865,118 +3351,6 @@ impl NvCertifyResponse {
     }
 }
 
-// PCR_Read command & response (single selection list already marshaled separately)
-define_handle_struct!(PcrReadCommandHandles;);
-
-#[derive(Debug, Clone)]
-pub struct PcrReadCommandParameters {
-    pub pcr_select: PcrSelectionList,
-}
-
-impl TpmMarshal for PcrReadCommandParameters {
-    fn marshal(&self, buf: &mut Vec<u8>) {
-        self.pcr_select.marshal(buf);
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadCommand {
-    pub header: TpmCommandHeader,
-    pub handles: PcrReadCommandHandles,
-    pub parameters: PcrReadCommandParameters,
-}
-
-impl PcrReadCommand {
-    pub fn new(pcr_select: PcrSelectionList) -> Self {
-        Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::PcrRead),
-            handles: PcrReadCommandHandles,
-            parameters: PcrReadCommandParameters { pcr_select },
-        }
-    }
-
-    pub fn handle_values(&self) -> [u32; 0] {
-        self.handles.to_array()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadResponseParameters {
-    pub update_counter: u32,
-    pub selections: Vec<PcrSelection>,
-    pub digests: Vec<Vec<u8>>,
-}
-
-impl TpmUnmarshal for PcrReadResponseParameters {
-    fn unmarshal(d: &[u8], c: &mut usize) -> io::Result<Self> {
-        let update_counter = u32::unmarshal(d, c)?;
-        // Selections: TPML_PCR_SELECTION
-        let sel_list = PcrSelectionList::unmarshal(d, c)?;
-        // Digests: TPML_DIGEST (reuse existing DigestList)
-        let digests = DigestList::unmarshal(d, c)?;
-
-        Ok(PcrReadResponseParameters {
-            update_counter,
-            selections: sel_list.0,
-            digests: digests.0,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PcrReadResponse {
-    pub header: TpmResponseHeader,
-    pub parameters: PcrReadResponseParameters,
-}
-
-impl PcrReadResponse {
-    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
-        if header.return_code != 0 {
-            return Err(io::Error::other(format!(
-                "PcrRead returned error 0x{:08x}",
-                header.return_code
-            )));
-        }
-
-        let mut param_start = cursor;
-        let mut param_size = None;
-        if header.has_sessions() {
-            let size = u32::unmarshal(bytes, &mut cursor)? as usize;
-            if cursor + size > bytes.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "PcrRead response parameter size exceeds buffer",
-                ));
-            }
-            param_start = cursor;
-            param_size = Some(size);
-        }
-
-        let mut param_cursor = cursor;
-        let parameters = PcrReadResponseParameters::unmarshal(bytes, &mut param_cursor)?;
-        if let Some(size) = param_size {
-            if param_cursor - param_start != size {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "PcrRead response parameter size mismatch",
-                ));
-            }
-        }
-
-        Ok(PcrReadResponse { header, parameters })
-    }
-}
-
-// --- Attestation Parsing --------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct ParsedQuoteAttest {
-    pub pcr_selections: Vec<PcrSelection>,
-    pub pcr_digest: Vec<u8>,
-    pub extra_data: Vec<u8>,
-}
-
 impl TpmtPublic {
     pub fn rsa_unique_modulus(&self) -> Option<&[u8]> {
         if self.type_alg == 0x0001 {
@@ -2985,62 +3359,6 @@ impl TpmtPublic {
             None
         }
     }
-}
-
-pub fn parse_quote_attestation(attest_body: &[u8]) -> io::Result<ParsedQuoteAttest> {
-    // Expect TPMS_ATTEST for QUOTE: magic(4) type(2)=0x8018 ...
-    let mut c = 0usize;
-    if attest_body.len() < 20 {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "attest too small",
-        ));
-    }
-    let _magic = u32::unmarshal(attest_body, &mut c)?; // could verify 0xff544347
-    let atype = u16::unmarshal(attest_body, &mut c)?;
-    if atype != 0x8018 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unexpected attest type {:04x}", atype),
-        ));
-    }
-    // qualifiedSigner (TPM2B_NAME)
-    let qsz = u16::unmarshal(attest_body, &mut c)? as usize;
-    if c + qsz > attest_body.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "qualifiedSigner",
-        ));
-    }
-    c += qsz;
-    // extraData (TPM2B_DATA)
-    let ed_sz = u16::unmarshal(attest_body, &mut c)? as usize;
-    if c + ed_sz > attest_body.len() {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "extraData"));
-    }
-    let extra = attest_body[c..c + ed_sz].to_vec();
-    c += ed_sz;
-    // clockInfo
-    if c + 17 > attest_body.len() {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "clockInfo"));
-    }
-    c += 17; // skip
-    // firmwareVersion
-    if c + 8 > attest_body.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "firmwareVersion",
-        ));
-    }
-    c += 8;
-    // TPMS_QUOTE_INFO
-    let pcr_sel_list = PcrSelectionList::unmarshal(attest_body, &mut c)?;
-    let pcr_digest = Tpm2bBytes::unmarshal(attest_body, &mut c)?;
-    Ok(ParsedQuoteAttest {
-        pcr_selections: pcr_sel_list.0,
-        pcr_digest: pcr_digest.0,
-        extra_data: extra,
-    })
 }
 
 // TPM2_Sign command -----------------------------------------------------------
@@ -3089,23 +3407,49 @@ impl TpmMarshal for SignCommandParameters {
 }
 
 #[derive(Debug, Clone)]
-pub struct SignCommand {
+pub struct SignCommand<'a> {
     pub header: TpmCommandHeader,
     pub handles: SignCommandHandles,
     pub parameters: SignCommandParameters,
+    authorization: Option<frame::Authorization<'a>>,
 }
 
-impl SignCommand {
+impl<'a> SignCommand<'a> {
     pub fn new(key_handle: u32, parameters: SignCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::sessions(TpmCommandCode::Sign),
+            authorization: None,
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: SignCommandHandles { key_handle },
             parameters,
         }
     }
 
+    /// Set borrowed authorization without taking ownership of a TPM session.
+    ///
+    /// New commands omit authorization. This does not validate authorization
+    /// requirements, compute HMACs or manage session state.
+    pub fn with_authorization(mut self, authorization: frame::Authorization<'a>) -> Self {
+        self.authorization = Some(authorization);
+        self.header.tag = TPM_ST_SESSIONS;
+        self
+    }
+
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for SignCommand<'_> {
+    const CODE: TpmCommandCode = TpmCommandCode::Sign;
+    type Response = SignResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), self.authorization)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        SignResponse::decode(response)
     }
 }
 
@@ -3129,20 +3473,47 @@ pub struct SignResponse {
 
 impl SignResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "Sign returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
 
-        // Skip paramSize for sessions response
-        if header.has_sessions() {
-            let _param_size = u32::unmarshal(bytes, &mut cursor)?;
-        }
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
 
-        let parameters = SignResponseParameters::unmarshal(bytes, &mut cursor)?;
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
+
+        let parameters = if header.has_sessions() {
+            let size = u32::unmarshal(bytes, &mut cursor)? as usize;
+            let parameter_bytes = bytes[cursor..].get(..size).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Sign response parameter size exceeds buffer",
+                )
+            })?;
+            let mut parameter_cursor = 0;
+            let parameters =
+                SignResponseParameters::unmarshal(parameter_bytes, &mut parameter_cursor)?;
+            if parameter_cursor != size {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Sign response parameter size mismatch",
+                ));
+            }
+            parameters
+        } else {
+            SignResponseParameters::unmarshal(bytes, &mut cursor)?
+        };
         Ok(SignResponse { header, parameters })
     }
 }
@@ -3173,7 +3544,7 @@ pub struct VerifySignatureCommand {
 impl VerifySignatureCommand {
     pub fn new(key_handle: u32, parameters: VerifySignatureCommandParameters) -> Self {
         Self {
-            header: TpmCommandHeader::no_sessions(TpmCommandCode::VerifySignature),
+            header: TpmCommandHeader::no_sessions(<Self as wire::Command>::CODE),
             handles: VerifySignatureCommandHandles { key_handle },
             parameters,
         }
@@ -3181,6 +3552,20 @@ impl VerifySignatureCommand {
 
     pub fn handle_values(&self) -> [u32; 1] {
         self.handles.to_array()
+    }
+}
+
+impl wire::Command for VerifySignatureCommand {
+    const CODE: TpmCommandCode = TpmCommandCode::VerifySignature;
+    type Response = VerifySignatureResponse;
+
+    fn to_bytes(&self) -> Vec<u8> {
+        frame::Command::new(Self::CODE, &self.handle_values(), None)
+            .to_bytes(|buf| self.parameters.marshal(buf))
+    }
+
+    fn decode_response(response: frame::Response<'_>) -> io::Result<Self::Response> {
+        VerifySignatureResponse::decode(response)
     }
 }
 
@@ -3225,13 +3610,25 @@ pub struct VerifySignatureResponse {
 
 impl VerifySignatureResponse {
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
-        let (header, mut cursor) = TpmResponseHeader::parse(bytes)?;
+        let (header, cursor) = TpmResponseHeader::parse(bytes)?;
         if header.return_code != 0 {
             return Err(io::Error::other(format!(
                 "VerifySignature returned error 0x{:08x}",
                 header.return_code
             )));
         }
+        Self::decode_body(header, &bytes[cursor..])
+    }
+
+    /// Decode command-specific fields from a length-checked, successful frame.
+    /// Session authentication is not performed.
+    pub fn decode(response: frame::Response<'_>) -> io::Result<Self> {
+        let (header, body) = response.into_parts();
+        Self::decode_body(header, body)
+    }
+
+    fn decode_body(header: TpmResponseHeader, bytes: &[u8]) -> io::Result<Self> {
+        let mut cursor = 0;
 
         // VerifySignature uses no sessions so no paramSize
         let parameters = VerifySignatureResponseParameters::unmarshal(bytes, &mut cursor)?;
@@ -3242,9 +3639,7 @@ impl VerifySignatureResponse {
 pub mod command_prelude {
     pub use super::{
         ALG_ECC, ALG_ECDSA, ALG_SHA256, CertifyCommand, CertifyCommandHandles,
-        CertifyCommandParameters, CertifyResponse, CertifyResponseParameters, CreatePrimaryCommand,
-        CreatePrimaryCommandHandles, CreatePrimaryCommandParameters, CreatePrimaryResponse,
-        CreatePrimaryResponseHandles, CreatePrimaryResponseParameters, EccScheme,
+        CertifyCommandParameters, CertifyResponse, CertifyResponseParameters, EccScheme,
         EvictControlCommand, EvictControlCommandHandles, EvictControlCommandParameters,
         EvictControlResponse, EvictControlResponseParameters, FlushContextCommand,
         FlushContextCommandHandles, FlushContextCommandParameters, Hierarchy, LoadCommand,
@@ -3260,18 +3655,14 @@ pub mod command_prelude {
         NvReadResponse, NvReadResponseParameters, NvUndefineSpaceCommand,
         NvUndefineSpaceCommandHandles, NvUndefineSpaceCommandParameters, NvUndefineSpaceResponse,
         NvUndefineSpaceResponseParameters, NvWriteCommand, NvWriteCommandHandles,
-        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters, PcrReadCommand,
-        PcrReadCommandHandles, PcrReadCommandParameters, PcrReadResponse,
-        PcrReadResponseParameters, PcrSelectionList, PolicyGetDigestCommand,
-        PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters, PolicyGetDigestResponse,
-        PolicyGetDigestResponseParameters, PolicyPcrCommand, PolicyPcrCommandHandles,
-        PolicyPcrCommandParameters, QuoteCommand, QuoteCommandHandles, QuoteCommandParameters,
-        QuoteResponse, QuoteResponseParameters, ReadPublicCommand, ReadPublicCommandHandles,
-        ReadPublicCommandParameters, ReadPublicResponse, ReadPublicResponseParameters,
-        RsaDecryptCommand, RsaDecryptCommandHandles, RsaDecryptCommandParameters,
-        RsaDecryptResponse, RsaDecryptResponseParameters, SignCommand, SignCommandHandles,
-        SignCommandParameters, SignResponse, SignResponseParameters, StartAuthSessionCommand,
-        StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
+        NvWriteCommandParameters, NvWriteResponse, NvWriteResponseParameters,
+        PolicyGetDigestCommand, PolicyGetDigestCommandHandles, PolicyGetDigestCommandParameters,
+        PolicyGetDigestResponse, PolicyGetDigestResponseParameters, ReadPublicCommand,
+        ReadPublicCommandHandles, ReadPublicCommandParameters, ReadPublicResponse,
+        ReadPublicResponseParameters, RsaDecryptCommand, RsaDecryptCommandHandles,
+        RsaDecryptCommandParameters, RsaDecryptResponse, RsaDecryptResponseParameters, SignCommand,
+        SignCommandHandles, SignCommandParameters, SignResponse, SignResponseParameters,
+        StartAuthSessionCommand, StartAuthSessionCommandHandles, StartAuthSessionCommandParameters,
         StartAuthSessionResponse, StartAuthSessionResponseHandles,
         StartAuthSessionResponseParameters, SymDefObject, TPM_ECC_NIST_P256, TPM_ECC_NIST_P384,
         Tpm2bBytes, Tpm2bMaxNvBuffer, Tpm2bPrivate, Tpm2bPublic, Tpm2bPublicEcc,
@@ -3288,6 +3679,44 @@ pub mod command_prelude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecc_public_decoder_rejects_malformed_or_unsupported_layouts() {
+        let bytes = hex::decode("00180023000b0004047200000010001000030010000111000122").unwrap();
+        let parsed = Tpm2bPublicEcc::unmarshal(&bytes, &mut 0).unwrap();
+        assert!(matches!(parsed.inner.scheme, EccScheme::Null));
+        let mut encoded = Vec::new();
+        parsed.marshal(&mut encoded);
+        assert_eq!(encoded, bytes);
+
+        for (offset, value, message) in [
+            (2, 0x0001u16, "expected ECC public type"),
+            (14, 0x0019, "unsupported ECC scheme 0x0019"),
+            (18, 0x0020, "unsupported ECC KDF scheme 0x0020"),
+        ] {
+            let mut invalid = bytes.clone();
+            invalid[offset..offset + 2].copy_from_slice(&value.to_be_bytes());
+            let error = Tpm2bPublicEcc::unmarshal(&invalid, &mut 0).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), message);
+        }
+
+        let mut short = bytes.clone();
+        short[..2].copy_from_slice(&23u16.to_be_bytes());
+        let error = Tpm2bPublicEcc::unmarshal(&short, &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.to_string(), "ecc point y");
+
+        let mut trailing = bytes.clone();
+        trailing[..2].copy_from_slice(&25u16.to_be_bytes());
+        trailing.push(0xaa);
+        let error = Tpm2bPublicEcc::unmarshal(&trailing, &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "ECC public size mismatch");
+
+        let error = Tpm2bPublicEcc::unmarshal(&bytes[..bytes.len() - 1], &mut 0).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
 
     #[test]
     fn marshal_rsa_restricted_public_nonzero() {
@@ -3350,53 +3779,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_quote_attest_minimal() {
-        // Build a synthetic minimal TPMS_ATTEST QUOTE body
-        // magic(FF544347) type(8018) qualifiedSigner(0) extraData(0) clockInfo(17 bytes) firmware(8 bytes)
-        // PCR selection list: count=0 ; PCR digest: size=0
-        let mut b = Vec::new();
-        0xFF544347u32.marshal(&mut b);
-        0x8018u16.marshal(&mut b);
-        (0u16).marshal(&mut b); // qualifiedSigner
-        (0u16).marshal(&mut b); // extraData
-        // clockInfo: clock(u64)=0, resetCount(u32)=0, restartCount(u32)=0, safe(u8)=1
-        b.extend_from_slice(&[0; 8]);
-        b.extend_from_slice(&[0; 4]);
-        b.extend_from_slice(&[0; 4]);
-        b.push(1);
-        b.extend_from_slice(&[0; 8]); // firmwareVersion
-        (0u32).marshal(&mut b); // PCR selection count
-        (0u16).marshal(&mut b); // PCR digest size
-        let parsed = parse_quote_attestation(&b).expect("parse attest");
-        assert_eq!(parsed.pcr_selections.len(), 0);
-        assert!(parsed.pcr_digest.is_empty());
-        assert!(parsed.extra_data.is_empty());
-    }
-
-    #[test]
-    fn parse_quote_attest_real_tdx_quote() {
-        let attest = hex::decode(concat!(
-            "ff54434780180022000b20ee6ae336f07068f062eca21d131a649c9cb7143df1b3f",
-            "a361210ff73a754c600200000000000000000000000000000000000000000000000",
-            "00000000000000000000000000002afbe6000000010000000001202003120012000",
-            "300000001000b03ffffff0020262aaef0977c0eda19f5697a776e18afc42230e777",
-            "88bf73fcbaaf2471d5a703"
-        ))
-        .expect("valid quote hex");
-
-        let parsed = parse_quote_attestation(&attest).expect("parse real TDX quote");
-
-        assert_eq!(parsed.pcr_selections.len(), 1);
-        assert_eq!(parsed.pcr_selections[0].hash_alg, 0x000B);
-        assert_eq!(parsed.pcr_selections[0].select, [0xFF, 0xFF, 0xFF]);
-        assert_eq!(
-            parsed.pcr_digest,
-            hex::decode("262aaef0977c0eda19f5697a776e18afc42230e77788bf73fcbaaf2471d5a703")
-                .expect("valid digest hex")
-        );
-    }
-
-    #[test]
     fn nv_read_response_unmarshal() {
         // Build a synthetic NV_Read response with sessions tag (so paramSize is present)
         let data = b"hello".to_vec();
@@ -3415,38 +3797,6 @@ mod tests {
 
         let parsed = NvReadResponse::from_bytes(&response).expect("nv read resp");
         assert_eq!(parsed.parameters.data, data);
-    }
-
-    #[test]
-    fn pcr_read_response_unmarshal() {
-        // Build synthetic PCR_Read response body (after header): updateCounter, selections, digests
-        let mut body = Vec::new();
-        42u32.marshal(&mut body); // update counter
-        // TPML_PCR_SELECTION with one selection for hash SHA256 selecting PCR0
-        let mut sel = [0u8; 3];
-        sel[0] = 1; // PCR 0
-        PcrSelectionList(vec![PcrSelection {
-            hash_alg: 0x000B,
-            size_of_select: 3,
-            select: sel,
-        }])
-        .marshal(&mut body);
-        // TPML_DIGEST count=1, digest size=32 (all zero)
-        1u32.marshal(&mut body);
-        (32u16).marshal(&mut body);
-        body.extend_from_slice(&[0u8; 32]);
-        let mut response = Vec::new();
-        response.extend_from_slice(&TPM_ST_NO_SESSIONS.to_be_bytes());
-        let total_size = (10 + body.len()) as u32;
-        response.extend_from_slice(&total_size.to_be_bytes());
-        response.extend_from_slice(&0u32.to_be_bytes());
-        response.extend_from_slice(&body);
-
-        let parsed = PcrReadResponse::from_bytes(&response).expect("pcr read resp");
-        assert_eq!(parsed.parameters.update_counter, 42);
-        assert_eq!(parsed.parameters.selections.len(), 1);
-        assert_eq!(parsed.parameters.digests.len(), 1);
-        assert_eq!(parsed.parameters.digests[0].len(), 32);
     }
 
     #[test]
@@ -3520,99 +3870,6 @@ mod tests {
     }
 
     #[test]
-    fn create_primary_response_unmarshal() {
-        // Synthesize a minimal CreatePrimaryResponse parameter section after header.
-        // Layout: handle, paramSize, outPublic, creationData, creationHash, ticket, name, qualifiedName.
-        let handle: u32 = 0x8100_0001;
-        let pub_area = rsa_unrestricted_sign_decrypt_public();
-        // Build the parameter area (excluding handle + paramSize) first so we can compute paramSize.
-        let mut param_tail = Vec::new();
-        pub_area.marshal(&mut param_tail); // TPM2B_PUBLIC
-        // creationData (empty TPM2B -> size=0)
-        (0u16).marshal(&mut param_tail);
-        // creationHash (empty TPM2B)
-        (0u16).marshal(&mut param_tail);
-        // ticket: tag(u16)=0x8021 (TPM_ST_CREATION), hierarchy(u32)=0, digest(empty TPM2B_DIGEST)
-        0x8021u16.marshal(&mut param_tail);
-        0u32.marshal(&mut param_tail);
-        (0u16).marshal(&mut param_tail); // digest size 0
-        // name (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
-        // qualifiedName (empty TPM2B_NAME)
-        (0u16).marshal(&mut param_tail);
-
-        let param_size = param_tail.len() as u32;
-        let mut params = Vec::new();
-        handle.marshal(&mut params);
-        param_size.marshal(&mut params);
-        params.extend_from_slice(&param_tail);
-
-        let mut response = Vec::new();
-        response.extend_from_slice(&TPM_ST_SESSIONS.to_be_bytes());
-        let total_size = (10 + params.len()) as u32;
-        response.extend_from_slice(&total_size.to_be_bytes());
-        response.extend_from_slice(&0u32.to_be_bytes()); // SUCCESS
-        response.extend_from_slice(&params);
-
-        let parsed = CreatePrimaryResponse::from_bytes(&response).expect("create primary parse");
-        assert_eq!(parsed.header.tag, TPM_ST_SESSIONS);
-        assert_eq!(parsed.handles.object_handle, handle);
-        assert_eq!(parsed.parameters.out_public.inner.key_bits, 2048);
-        assert!(parsed.parameters.creation_data.0.is_empty());
-        assert!(parsed.parameters.creation_hash.0.is_empty());
-        assert!(parsed.parameters.name.0.is_empty());
-        assert!(parsed.parameters.qualified_name.0.is_empty());
-    }
-
-    #[test]
-    fn quote_response_unmarshal() {
-        // Build a synthetic QuoteResponse: TPM2B_ATTEST + TPMT_SIGNATURE(RSASSA SHA256)
-        let attest_body = {
-            // minimal TPMS_ATTEST QUOTE body reused from earlier test
-            let mut b = Vec::new();
-            0xFF544347u32.marshal(&mut b); // magic
-            0x8018u16.marshal(&mut b); // type QUOTE
-            (0u16).marshal(&mut b); // qualifiedSigner
-            (0u16).marshal(&mut b); // extraData
-            b.extend_from_slice(&[0; 8]); // clock
-            b.extend_from_slice(&[0; 4]); // resetCount
-            b.extend_from_slice(&[0; 4]); // restartCount
-            b.push(1); // safe
-            b.extend_from_slice(&[0; 8]); // firmware
-            (0u32).marshal(&mut b); // PCR selection count
-            (0u16).marshal(&mut b); // PCR digest size
-            b
-        };
-        let mut params = Vec::new();
-        (attest_body.len() as u16).marshal(&mut params);
-        params.extend_from_slice(&attest_body); // TPM2B_ATTEST
-        // Signature: RSASSA, hash=SHA256, size=4, data=deadbeef
-        0x0014u16.marshal(&mut params); // scheme RSASSA
-        0x000Bu16.marshal(&mut params); // hash SHA256
-        (4u16).marshal(&mut params); // sig size
-        params.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
-
-        let param_size = params.len() as u32;
-        let mut response = Vec::new();
-        response.extend_from_slice(&TPM_ST_SESSIONS.to_be_bytes());
-        let total_size = (10 + 4 + params.len()) as u32;
-        response.extend_from_slice(&total_size.to_be_bytes());
-        response.extend_from_slice(&0u32.to_be_bytes());
-        response.extend_from_slice(&param_size.to_be_bytes());
-        response.extend_from_slice(&params);
-
-        let parsed = QuoteResponse::from_bytes(&response).expect("quote parse");
-        assert_eq!(parsed.parameters.attest.len(), attest_body.len());
-        match parsed.parameters.signature {
-            TpmtSignature::Rsassa { hash_alg, ref sig } => {
-                assert_eq!(hash_alg, 0x000B);
-                assert_eq!(sig, &vec![0xDE, 0xAD, 0xBE, 0xEF]);
-            }
-            _ => panic!("expected RSASSA signature"),
-        }
-    }
-
-    #[test]
     fn read_public_response_unmarshal() {
         // Build a synthetic outPublic using existing helper
         let pub_area = rsa_unrestricted_sign_decrypt_public();
@@ -3627,9 +3884,67 @@ mod tests {
         response.extend_from_slice(&0u32.to_be_bytes());
         response.extend_from_slice(&body);
         let parsed = ReadPublicResponse::from_bytes(&response).expect("read public resp");
-        assert_eq!(parsed.parameters.out_public.inner.key_bits, 2048);
+        let mut public = Vec::new();
+        parsed.parameters.out_public.marshal(&mut public);
+        assert_eq!(public, pub_area.bytes());
         assert!(parsed.parameters.name.0.is_empty());
         assert!(parsed.parameters.qualified_name.0.is_empty());
+    }
+
+    #[test]
+    fn read_public_rejects_truncated_public_area() {
+        let response = hex::decode("80010000000e0000000000580023").unwrap();
+        let error = ReadPublicResponse::from_bytes(&response).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn sign_response_preserves_signatures_with_and_without_authorization() {
+        for encoded in [
+            "800100000012000000000014000b0002aabb",
+            "80020000001f00000000000000080014000b0002aabb0002ccdd010002eeff",
+        ] {
+            let response = hex::decode(encoded).unwrap();
+            let checked = frame::Response::parse(&response, TpmCommandCode::Sign).unwrap();
+            for parsed in [
+                SignResponse::from_bytes(&response).unwrap(),
+                SignResponse::decode(checked).unwrap(),
+            ] {
+                let TpmtSignature::Rsassa { hash_alg, sig } = parsed.parameters.signature else {
+                    panic!("expected RSA signature");
+                };
+                assert_eq!(hash_alg, ALG_SHA256);
+                assert_eq!(sig, [0xaa, 0xbb]);
+            }
+        }
+    }
+
+    #[test]
+    fn sign_response_confines_signature_to_parameter_section() {
+        let valid =
+            hex::decode("80020000001f00000000000000080014000b0002aabb0002ccdd010002eeff").unwrap();
+        let missing_signature =
+            hex::decode("80020000001700000000000000040014000b0000000000").unwrap();
+        let mut oversized = valid.clone();
+        oversized[10..14].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut undersized = valid.clone();
+        undersized[10..14].copy_from_slice(&7u32.to_be_bytes());
+        let mut trailing = valid;
+        trailing[10..14].copy_from_slice(&9u32.to_be_bytes());
+        for (response, kind) in [
+            (missing_signature, io::ErrorKind::UnexpectedEof),
+            (oversized, io::ErrorKind::UnexpectedEof),
+            (undersized, io::ErrorKind::UnexpectedEof),
+            (trailing, io::ErrorKind::InvalidData),
+        ] {
+            let checked = frame::Response::parse(&response, TpmCommandCode::Sign).unwrap();
+            for error in [
+                SignResponse::from_bytes(&response).unwrap_err(),
+                SignResponse::decode(checked).unwrap_err(),
+            ] {
+                assert_eq!(error.kind(), kind);
+            }
+        }
     }
 
     // ==================== ECC Type Tests ====================

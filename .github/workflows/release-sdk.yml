@@ -134,7 +134,7 @@ jobs:
           toolchain: msrv
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
-          tool: cargo-llvm-cov@0.9.4, cargo-audit@0.23.0, cargo-deny@0.22.3
+          tool: cargo-llvm-cov@0.9.4, cargo-nextest@0.9.150, cargo-audit@0.23.0, cargo-deny@0.22.3
           fallback: none
       - run: cargo +${{ steps.msrv.outputs.name }} check --workspace
       - run: cargo +${{ steps.msrv.outputs.name }} check -p azure-guest-local-verify --features native
@@ -146,7 +146,7 @@ jobs:
           RUSTDOCFLAGS: -Dwarnings
       - name: Coverage
         run: |
-          cargo llvm-cov --workspace --no-default-features --features native \
+          cargo llvm-cov nextest --workspace --no-default-features --features native \
             --ignore-filename-regex '(src/lib\.rs|azure-guest-attest/src/main\.rs)$' \
             --fail-under-lines 60
         env:
